@@ -1,0 +1,204 @@
+"""Exercise the installed skill from fresh processes and isolated project directories."""
+
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name) / "开发 项目"
+        self.project.mkdir()
+        self.rules = self.project / "AGENTS.md"
+        self.previous_rules = "已有团队约定\r\n".encode("utf-8-sig")
+        self.rules.write_bytes(self.previous_rules)
+        self.install()
+        self.skill = self.project / ".agents/skills/understanding-layer"
+        self.cli = self.skill / "scripts/feature_record.py"
+        self.initial = {
+            "feature_id": "order-export", "change_id": "export-v1",
+            "expected_version": "new", "name": "订单导出", "aliases": ["下载订单"],
+            "issues": ["EXP-27"], "goal": "运营可以导出订单编号。",
+            "summary": "增加订单导出", "current": "可以导出当前页。",
+            "reason": "运营需要下载订单列表。",
+            "evidence": [{"status": "unverified", "scenario": "跨页",
+                          "result": "尚未运行跨页用例。"}],
+        }
+
+    def execute(self, *args, payload=None, code=0, cwd=None):
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", *(str(x) for x in args)],
+            input=json.dumps(payload, ensure_ascii=False) if payload is not None else None,
+            text=True, encoding="utf-8", capture_output=True, cwd=cwd or self.project,
+        )
+        self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+        return result.stdout.strip() if code == 0 else result.stderr
+
+    def install(self, code=0):
+        return self.execute(REPO / "install.py", self.project, code=code)
+
+    def write(self, payload, code=0):
+        value = self.execute(self.cli, "record", payload=payload, code=code)
+        return json.loads(value) if code == 0 else value
+
+    def read(self, query):
+        return json.loads(self.execute(self.cli, "find", query))
+
+    def test_install_safe_to_repeat(self):
+        first = self.rules.read_bytes()
+        self.install()
+        self.assertEqual(first, self.rules.read_bytes())
+        self.assertTrue(first.startswith(self.previous_rules))
+        skill_text = self.skill / "SKILL.md"
+        skill_text.write_text("local adaptation", encoding="utf-8")
+        self.install(code=2)
+        self.assertEqual(skill_text.read_text(), "local adaptation")
+        self.assertEqual(self.rules.read_bytes(), first)
+
+    def test_personal_install_works_across_projects_without_global_rules(self):
+        import install
+        personal = self.project.parent / "personal"
+        personal.mkdir()
+        with patch.object(Path, "home", return_value=personal), patch.object(sys, "argv", ["install.py", "--user"]):
+            self.assertEqual(install.main(), 0)
+            self.assertEqual(install.main(), 0)
+        cli = personal / ".agents/skills/understanding-layer/scripts/feature_record.py"
+        self.execute(cli, "--root", self.project, "record", payload=self.initial)
+        other = self.project.parent / "other-repo"
+        other.mkdir()
+        self.assertEqual(self.execute(cli, "--root", other, "find"), "[]")
+        self.assertEqual(json.loads(self.execute(cli, "--root", self.project, "find", "下载订单"))[0]["id"], "order-export")
+        self.assertFalse((personal / "AGENTS.md").exists())
+        self.assertFalse((personal / ".understanding").exists())
+
+    def test_legacy_host_is_opt_in(self):
+        self.assertFalse((self.project / ".claude").exists())
+        self.execute(REPO / "install.py", self.project, "--host", "claude")
+        legacy = self.project / ".claude/skills/understanding-layer/scripts/feature_record.py"
+        self.assertTrue((self.project / "CLAUDE.md").is_file())
+        self.write(self.initial)
+        self.assertEqual(json.loads(self.execute(legacy, "find", "订单导出"))[0]["id"], "order-export")
+
+    def test_find_is_read_only_and_discovers_root(self):
+        folder = self.project / "src"
+        folder.mkdir()
+        self.assertEqual(self.execute(self.cli, "find", cwd=folder), "[]")
+        self.assertFalse((self.project / ".understanding").exists())
+        self.write(self.initial)
+        hit = json.loads(self.execute(self.cli, "find", "ｅｘｐ-２７", cwd=folder))[0]
+        self.assertEqual(hit["id"], "order-export")
+
+    def test_three_sessions_with_real_observations(self):
+        # Each step changes a real export routine and runs a probe before recording its evidence.
+        module = self.project / "probe_export.py"
+        cases = [
+            ("return [r[0] for r in pages[0]]", "[1, 2]", "当前页"),
+            ("return [r[0] for page in pages for r in page]", "[1, 2, 3]", "跨页"),
+            ("return [i for page in pages for i, active in page if active]", "[1, 3]", "过滤归档"),
+        ]
+        payloads = [copy.deepcopy(self.initial),
+                    {**self.initial, "change_id": "export-all-pages", "current": "导出所有页。",
+                     "summary": "修复跨页遗漏", "reason": "第二页曾缺少编号 3。"},
+                    {**self.initial, "change_id": "export-filter", "current": "跨页导出活跃订单。",
+                     "summary": "修复归档过滤", "reason": "导出的列表应遵守当前筛选。"}]
+        versions = []
+        for idx, (body, expected, scenario) in enumerate(cases):
+            module.write_text("def export(pages):\n    " + body
+                              + "\nprint(export([[(1, True), (2, False)], [(3, True)]]))\n",
+                              encoding="utf-8")
+            observed = self.execute(module)
+            self.assertEqual(observed, expected)
+            data = payloads[idx]
+            if idx:
+                data["expected_version"] = self.read("下载订单")[0]["version"]
+            revision = hashlib.sha256(module.read_bytes()).hexdigest()
+            versions.append(revision)
+            data["evidence"] = [{"status": "observed", "scenario": scenario,
+                                 "result": f"导出编号 {observed}", "method": "python probe_export.py",
+                                 "revision": "probe_export.py sha256 " + revision, "output": observed}]
+            receipt = self.write(data)
+            self.assertEqual(receipt["status"], "created" if idx == 0 else "updated")
+            self.assertIn("#change-" + data["change_id"], receipt["detail"])
+        hit, = self.read("订单导出")
+        path = self.project / hit["path"]
+        record = path.read_text(encoding="utf-8")
+        snapshot, history = record.split("<!-- understanding-layer:history -->")
+        self.assertIn("跨页导出活跃订单。", snapshot)
+        self.assertNotIn("可以导出当前页。", snapshot)
+        self.assertEqual(record.count('<a id="change-'), 3)
+        for version, change in zip(versions, payloads):
+            self.assertIn(version, history)
+            self.assertIn(change["reason"], history)
+        self.assertLess(history.index("export-filter"), history.index("export-all-pages"))
+        self.assertEqual(self.write(payloads[0])["status"], "unchanged")
+        self.assertEqual(path.read_text(encoding="utf-8"), record)
+
+    def test_rejects_stale_changes_without_losing_concurrent_work(self):
+        receipt = self.write(self.initial)
+        later = [{**self.initial, "expected_version": receipt["version"], "change_id": key,
+                  "current": key} for key in ("fix-first", "fix-second")]
+        def attempt(data):
+            return subprocess.run([sys.executable, str(self.cli), "record"], cwd=self.project,
+                                  input=json.dumps(data).encode(), capture_output=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, later))
+        self.assertEqual(sorted(p.returncode for p in results), [0, 3])
+        retry = later[next(i for i, p in enumerate(results) if p.returncode == 3)].copy()
+        retry["expected_version"] = self.read("下载订单")[0]["version"]
+        retry["current"] = "两项修复均生效。"
+        self.write(retry)
+        doc = (self.project / receipt["path"]).read_text(encoding="utf-8")
+        self.assertEqual(doc.count('<a id="change-'), 3)
+        self.assertIn('id="change-fix-first"', doc)
+        self.assertIn('id="change-fix-second"', doc)
+
+    def test_same_id_cannot_change_the_past(self):
+        receipt = self.write(self.initial)
+        self.write({**self.initial, "reason": "另一理由"}, code=3)
+        self.assertEqual(self.read("EXP-27")[0]["version"], receipt["version"])
+
+    def test_evidence_failures_are_explicit(self):
+        evidence = {"status": "observed", "scenario": "跨页", "result": "结果符合预期"}
+        self.write({**self.initial, "evidence": [evidence]}, code=2)
+        missing = {**evidence, "revision": "build-27", "method": "导出测试", "ref": "missing.txt"}
+        self.write({**self.initial, "evidence": [missing]}, code=2)
+        self.assertEqual(self.read(""), [])
+        (self.project / "report.txt").write_text("FAIL expected 3, got 2")
+        failed = {**missing, "ref": "report.txt", "status": "failed", "result": "缺少第二页订单。"}
+        receipt = self.write({**self.initial, "evidence": [failed]})
+        self.assertIn("验证失败", (self.project / receipt["path"]).read_text(encoding="utf-8"))
+
+    def test_rejects_path_escape_and_invalid_input(self):
+        for key in ("../other", "C:/out", "con", "a/b"):
+            self.write({**self.initial, "feature_id": key}, code=2)
+        self.write({**self.initial, "evidnce": []}, code=2)
+        self.assertFalse((self.project / ".understanding").exists())
+
+    def test_file_input_goal_history_and_renaming(self):
+        path = self.project / "change.json"
+        path.write_text(json.dumps(self.initial, ensure_ascii=False), encoding="utf-8-sig")
+        created = json.loads(self.execute(self.cli, "--root", self.project, "record", "--input", path))
+        edit = {**self.initial, "change_id": "new-scope", "expected_version": created["version"],
+                "name": "订单下载", "goal": "导出筛选后的订单。"}
+        self.write(edit)
+        hit, = self.read("订单导出")
+        self.assertEqual(hit["name"], "订单下载")
+        doc = (self.project / hit["path"]).read_text(encoding="utf-8")
+        self.assertIn(edit["goal"], doc)
+        self.assertIn(self.initial["goal"], doc)
+
+
+if __name__ == "__main__":
+    unittest.main()
