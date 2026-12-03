@@ -15,6 +15,7 @@ import unicodedata
 sys.dont_write_bytecode = True
 from records import (LEGACY_LABELS, PREFIX, digest, file_name, fingerprint, metadata, render,
                      validate_change, validate_languages, validate_ref)
+from runs import capture, evidence_from_run
 
 
 class Conflict(ValueError):
@@ -167,6 +168,25 @@ def atomic_save(path, data):
         temp.unlink(missing_ok=True)
 
 
+def run_check(root, args):
+    revision = compute_revision(root, args.files)
+    receipt = capture(root, args.scenario, args.cmd, args.timeout, revision)
+    run_id = receipt["digest"][:12]
+    directory = contained(root, root / ".understanding/.runs")
+    directory.mkdir(parents=True, exist_ok=True)
+    ignore = contained(root, directory / ".gitignore")
+    try:
+        with ignore.open("x", encoding="ascii") as stream:
+            stream.write("*\n")
+    except FileExistsError:
+        pass
+    path = contained(root, directory / (run_id + ".json"))
+    atomic_save(path, (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    return {"run_id": run_id, "exit_code": receipt["exit_code"],
+            "status": "observed" if receipt["exit_code"] == 0 else "failed",
+            "output": receipt["output"], "revision": revision}
+
+
 def project_languages(root):
     path = contained(root, root / ".understanding/language.json")
     if path.exists():
@@ -189,6 +209,11 @@ def initialize_languages(root, data):
 def record(root, data):
     change = validate_change(data)
     fact_hash = fingerprint(change)
+    for index, item in enumerate(change["evidence"]):
+        if "run" in item:
+            path = contained(root, root / ".understanding/.runs" / (item["run"] + ".json"))
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            change["evidence"][index] = evidence_from_run(item, receipt)
     feature_id = change["feature_id"]
     cid = change["change_id"]
     path = contained(root, root / ".understanding/features" / (feature_id + ".md"))
@@ -240,6 +265,11 @@ def main():
     parser.add_argument("--root", help="Target project root (otherwise discovered from the working directory)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("find", help="Search by name, alias or issue ID").add_argument("query", nargs="?", default="")
+    runner = commands.add_parser("run", help="Execute a shell check and save its evidence")
+    runner.add_argument("--scenario", required=True)
+    runner.add_argument("--cmd", required=True)
+    runner.add_argument("--files", nargs="+")
+    runner.add_argument("--timeout", type=float, default=300, metavar="SECONDS")
     glossary = commands.add_parser("language", help="Read the project's saved language and terms")
     glossary.add_argument("--init", metavar="FILE", help="Initialize from UTF-8 JSON (use - for stdin)")
     writer = commands.add_parser("record", help="Read a change from UTF-8 JSON or stdin")
@@ -252,6 +282,8 @@ def main():
         root = project_root(args.root)
         if args.command == "find":
             result = find(root, args.query)
+        elif args.command == "run":
+            result = run_check(root, args)
         elif args.command == "language" and args.init is None:
             result = project_languages(root)
         else:

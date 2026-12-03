@@ -17,7 +17,11 @@ GOAL_START = PREFIX + "goal -->"
 GOAL_END = PREFIX + "end-goal -->"
 ID_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "feature.md"
-STATES = ("observed", "failed", "inferred", "unverified")
+STATES = ("observed", "failed", "reported", "inferred", "unverified")
+EXTRA_LABELS = {
+    "zh": {"reported": "转述 · 脚本未执行"},
+    "en": {"reported": "Reported · not executed by the script"},
+}
 LEGACY_LABELS = {
     "goal": "验收目标", "current": "现在怎么跑", "history": "变更历史",
     "change_revision": "关联代码版本", "previous_goal": "当时的验收目标",
@@ -83,7 +87,8 @@ def validate_languages(config):
     for key, terms in languages.items():
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", key):
             raise ValueError("Use a language tag such as fr, pt-BR or zh-Hant")
-        if not isinstance(terms, dict) or terms.keys() != LEGACY_LABELS.keys():
+        if (not isinstance(terms, dict) or not LEGACY_LABELS.keys() <= terms.keys()
+                or terms.keys() - LEGACY_LABELS.keys() - EXTRA_LABELS["en"].keys()):
             raise ValueError(f"The glossary for {key} must define these labels: {', '.join(LEGACY_LABELS)}")
         for field, value in terms.items():
             terms[field] = plain(value, field, single_line=True)
@@ -100,17 +105,24 @@ def validate_ref(value, root):
 
 
 def validate_evidence(item):
-    only_keys(item, "scenario status result method revision output ref", "evidence[]")
+    only_keys(item, "scenario status result method revision output ref run", "evidence[]")
     checked = {k: plain(v, k, single_line=(k != "output")) for k, v in item.items()}
-    for field in ("status", "scenario", "result"):
+    for field in ("status", "scenario"):
         if field not in checked:
             raise ValueError(f"Evidence is missing {field}")
     state = checked["status"]
     if state not in STATES:
         raise ValueError(f"Unknown evidence status: {state}")
     if state in ("observed", "failed"):
-        if not {"method", "revision"} <= checked.keys() or not ({"ref", "output"} & checked.keys()):
-            raise ValueError("Observed and failed evidence require method, revision and either output or ref")
+        only_keys(checked, "scenario status result run", "run evidence")
+        if not re.fullmatch(r"[a-f0-9]{12}", checked.get("run", "")):
+            raise ValueError("Supply the run ID returned by run")
+    elif "run" in checked:
+        raise ValueError("Only observed and failed evidence reference runs")
+    elif state == "reported" and not ({"ref", "output"} & checked.keys()):
+        raise ValueError("Reported evidence requires ref or output")
+    elif state in ("inferred", "unverified") and "result" not in checked:
+        raise ValueError("Evidence is missing result")
     return checked
 
 
@@ -181,7 +193,14 @@ def read_sections(document):
 
 
 def evidence_lines(item, terms):
-    lines = [f"- **{terms[item['status']]} · {item['scenario']}** {item['result']}"]
+    heading = f"- **{terms[item['status']]} · {item['scenario']}**"
+    lines = [(heading + " " + item.get("result", "")).rstrip()]
+    if "run" in item:
+        lines.append(f"  - run `{item['run']}`")
+        # A command may print a copy of the Markdown record itself.
+        item = item.copy()
+        for key in ("method", "output"):
+            item[key] = item[key].replace(PREFIX, "&lt;!-- understanding-layer:").replace('<a id="change-', '&lt;a id="change-')
     for key in ("method", "revision", "ref"):
         if key in item:
             lines.append(f"  - **{terms[key]}** {item[key]}")
@@ -194,6 +213,8 @@ def evidence_lines(item, terms):
 
 
 def render(change, previous, old_text, language, terms, fact_hash):
+    defaults = EXTRA_LABELS["zh" if language.lower().split("-")[0] == "zh" else "en"]
+    terms = {**defaults, **terms}
     previous_goal, history = read_sections(old_text) if old_text else ("", "")
     name = change.get("name", previous.get("name"))
     goal = change.get("goal", previous_goal)
