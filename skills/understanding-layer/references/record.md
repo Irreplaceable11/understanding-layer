@@ -1,55 +1,72 @@
-# 写入功能记录
+# Feature record protocol
 
-以下是 Codex 项目级安装的示例，在目标项目根目录运行。个人安装时，把脚本路径换成本 Skill 所在目录中的实际路径，继续用 `--root` 指向目标项目。返回 JSON，文本与输入文件均为 UTF-8。
+Run the installed `scripts/feature_record.py` with Python 3.9+. Pass the target project as `--root` before the subcommand. Examples below use a project-scoped installation and run from the project root. For a personal install, substitute the script path relative to its SKILL.md. Input and output use UTF-8.
 
-```text
-python .agents/skills/understanding-layer/scripts/feature_record.py --root . find 支付
+## Project language
+
+```shell
+python .agents/skills/understanding-layer/scripts/feature_record.py --root . language
+```
+
+This read-only command returns the project glossary or JSON `null`. Before the first write, start with [assets/language.json](../assets/language.json). For English, use that file directly. For another language, copy it to a temporary file, replace both occurrences of the `en` language tag with the chosen tag (for example `fr-CA`), and translate all 16 label values into the team's terminology. Keep the keys intact. Codex prepares the glossary as part of the task.
+
+```shell
+python .agents/skills/understanding-layer/scripts/feature_record.py --root . language --init glossary.json
+```
+
+Pass `--init -` to supply JSON on stdin. This saves `.understanding/language.json` in the target project. Identical initialization is repeatable. If another session chose different terms first, read the saved glossary and use its language for the draft. Commit the glossary alongside the records.
+
+Teams can edit the saved labels. The next write uses the new wording for the snapshot and the new entry. Earlier entries keep their original wording. To change the language of **new** records, add a complete glossary under `languages` and set `default` to its tag. Keep glossaries still used by older records.
+
+Include the selected language tag in the change payload. For a legacy record, `find` returns `language: null`. Read the existing prose to identify its language. If needed, add its glossary under `languages`, keeping the project default. The original Chinese terms are built in for `zh`. The first substantive update saves the tag and adds hidden section markers while preserving historical entries. Keep those markers when manually editing Markdown.
+
+## Find and write
+
+```shell
+python .agents/skills/understanding-layer/scripts/feature_record.py --root . find "payment"
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . record --input change.json
 ```
 
-输入文件可以放在临时目录，也可通过标准输入传入 JSON。这里的文件名、日期、版本和结果仅演示格式，实际写入时使用本次任务的事实。
+Omit `--input` to supply JSON on stdin. Use actual task facts in place of this illustrative example.
 
 ```json
 {
   "feature_id": "order-payment",
-  "name": "订单支付",
-  "aliases": ["支付超时", "重试耗尽"],
+  "language": "en",
+  "name": "Order payment",
+  "aliases": ["payment timeout"],
   "issues": ["PAY-42"],
   "change_id": "pay-42-first-retry",
   "expected_version": "new",
-  "goal": "首次网关超时后，订单仍可继续支付。",
-  "current": "首次超时会保留订单并将支付请求放入重试队列。",
-  "summary": "首次超时后保留订单并入队",
-  "reason": "避免一次网关超时就结束支付。",
+  "goal": "An order can still be paid after the first gateway timeout.",
+  "current": "The order stays pending and the payment request enters the retry queue.",
+  "summary": "Queue the first retry after a timeout",
+  "reason": "A single gateway timeout used to end the payment attempt.",
   "evidence": [
     {
       "status": "observed",
-      "scenario": "模拟网关首次超时",
-      "method": "运行 test_first_timeout_queues_order",
-      "revision": "工作区，支付模块 blob 4ed017f（示例）",
-      "result": "订单仍在等待支付，队列中有一项。",
+      "scenario": "First timeout from a simulated gateway",
+      "method": "test_first_timeout_queues_order",
+      "revision": "payment module blob 4ed017f (example)",
+      "result": "The order stayed pending and one retry entered the queue.",
       "output": "status=pending, queue_size=1"
     },
     {
       "status": "unverified",
-      "scenario": "重试耗尽",
-      "result": "本次用例只观察首次超时，未验证是否发送通知。"
+      "scenario": "Retries exhausted",
+      "result": "The first-timeout test did not exercise the notification."
     }
   ]
 }
 ```
 
-## 字段与证据
+- Use lowercase ASCII letters, digits and single separating hyphens for `feature_id` and `change_id`. New records require `name`, `goal` and `expected_version: "new"`. For updates, use the version from `find`. Omitting `goal` preserves the saved goal, including direct edits. Renaming a feature retains its old name as an alias.
+- Supply `current`, `summary`, `reason` and at least one evidence item on every write. Update `goal` when acceptance criteria change and explain why. Optional `details` can hold trade-offs, code references or links to related records. Optional `date` uses YYYY-MM-DD and defaults to the local date. Identify backfilled entries.
+- Each evidence item needs `scenario`, `status` and `result`. For `observed` and `failed`, supply `method`, the tested `revision` and an actual `output` excerpt or a report `ref`. Use `inferred` for code inspection and `unverified` for outstanding checks. Preserve these status keys in every language.
+- Use a tested commit, CI build or relevant workspace file hash for evidence. Preserve the original revision when citing an earlier result. An optional top-level `revision` identifies the code change itself. A report `ref` can point to an existing project-relative file or an HTTPS URL. Check that its contents support the conclusion.
 
-- `feature_id` 和 `change_id` 使用小写字母、数字、单连字符。先 `find`，记录返回的 `version` 供 `expected_version` 使用。首次建档填 `new` 并提供 `name` 和 `goal`。改名后旧名称成为别名。后续省略 `goal` 会保留原文。
-- 每次提供 `current`、`summary`、`reason` 和至少一个 `evidence`。用户改变目标时更新 `goal` 并解释原因。`details` 可放实现取舍、代码定位、数据走读或相关功能的 Markdown 链接。可选的 `date` 用 YYYY-MM-DD，缺省为本地记录日；补录要说明何时补的。
-- 顶层可用 `revision` 关联本次改动的提交或工作区快照。每条实测证据另存自己的被测版本，以便区分改动和验证的时间。
-- 每条证据都需要场景 `scenario`、状态 `status`、结果或边界 `result`。`observed`（实测成功）和 `failed`（验证失败）还需要方法 `method`、被测版本 `revision`，以及真实输出摘录 `output` 或可追溯报告 `ref`。`inferred` 用于代码推断，`unverified` 用于未验证；二者都不能用来宣称验收通过。
-- `revision` 取自测试执行时的提交、CI 构建号或工作区快照。工作区有未提交改动时可以记录相关文件路径及内容哈希，说明覆盖范围；不要用旧 HEAD 代表测试内容。缺乏可归属版本的证据时，可说明上次观察及本次未验证。引用旧测试要带原版本。
-- `ref` 接受项目内已存在的相对文件路径或 HTTPS 报告地址。脚本检查本地引用是否存在、远程引用的格式；结论与断言的对应关系由 agent 对照实际输出确认。测试代码本身不能证明测试执行过。
+## Receipts and retries
 
-## 写入结果
+Successful writes return `path`, the change anchor in `detail`, the new `version` and a `status`. Repeating the same change ID and facts returns `unchanged` without duplicating the entry.
 
-成功返回 `path`、本次 `detail` 锚点、写入后的 `version` 和 `status`。同一任务重试时复用 `change_id` 和同一份事实。完全相同的写入返回 `unchanged`，不会增加历史条目。
-
-退出码 3 表示版本冲突或 ID 已有其他内容。重新 `find` 并读取最新文件，保留对方的变化，合并当前描述后重试。对已经记下的错误事实，用新的变更 ID 追加更正。退出码 2 表示输入或文件错误，按具体提示修正。只在脚本返回成功后告诉用户“已写入记录”。
+Exit code 3 indicates a conflict. Reread the record, preserve the other session's changes and merge the current behavior before retrying. Correct an already recorded fact with a new change ID. Exit code 2 reports input or filesystem errors. Link the change as saved only after a successful write.

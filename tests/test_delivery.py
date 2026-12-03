@@ -199,6 +199,122 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn(edit["goal"], doc)
         self.assertIn(self.initial["goal"], doc)
 
+    def test_project_glossary_survives_new_sessions_and_default_changes(self):
+        french = {
+            "goal": "Critères d’acceptation", "current": "Comportement actuel", "history": "Historique",
+            "change_revision": "Révision du code", "previous_goal": "Objectif à cette date",
+            "change_behavior": "Effet du changement", "evidence": "Vérification", "details": "Choix techniques",
+            "method": "Méthode", "revision": "Version testée", "ref": "Rapport", "output": "Sortie",
+            "observed": "Vérifié", "failed": "Échec", "inferred": "Déduit du code", "unverified": "Non vérifié",
+        }
+        config = {"default": "fr-CA", "languages": {"fr-CA": french}}
+        self.assertEqual(self.execute(self.cli, "language"), "null")
+        self.assertFalse((self.project / ".understanding").exists())
+        self.assertEqual(json.loads(self.execute(self.cli, "language", "--init", "-", payload=config)), config)
+        evidence = {"status": "observed", "scenario": "Export", "result": "Deux commandes.",
+                    "method": "test_export", "revision": "build-1", "output": "件数=2\n\nOK"}
+        data = {**self.initial, "language": "fr-CA", "name": "Commandes", "goal": "Exporter les commandes.",
+                "current": "Deux commandes.", "summary": "Ajout de l’export", "reason": "Demande du client.",
+                "aliases": [], "evidence": [evidence]}
+        created = self.write(data)
+        self.write({**data, "language": "en"}, code=3)
+        path = self.project / created["path"]
+        doc = path.read_text(encoding="utf-8")
+        self.assertEqual(self.read("Commandes")[0]["language"], "fr-CA")
+        for value in ("## Critères d’acceptation", "**Vérifié · Export**", "件数=2\n\n        OK", "## Historique"):
+            self.assertIn(value, doc)
+        self.assertNotIn("验收目标", doc)
+
+        # Simulate a team renaming a heading, editing its goal, then changing the project default.
+        doc = doc.replace("## Critères d’acceptation", "## Conditions").replace(
+            "Exporter les commandes.", "Exporter les commandes payées.", 1)
+        path.write_text(doc, encoding="utf-8")
+        history = doc.split("<!-- understanding-layer:history -->", 1)[1].strip()
+        english = json.loads((self.skill / "assets/language.json").read_text(encoding="utf-8"))
+        english["languages"]["fr-CA"] = {**french, "current": "Fonctionnement actuel"}
+        (self.project / ".understanding/language.json").write_text(
+            json.dumps(english, ensure_ascii=False), encoding="utf-8")
+        self.execute(self.cli, "language", "--init", "-", payload=config, code=3)
+        self.assertEqual(json.loads(self.execute(self.cli, "language")), english)
+
+        edit = {**data, "expected_version": self.read("Commandes")[0]["version"], "change_id": "paid-only"}
+        del edit["goal"]
+        self.write(edit)
+        updated = path.read_text(encoding="utf-8")
+        self.assertIn("## Fonctionnement actuel", updated)
+        self.assertIn("Exporter les commandes payées.", updated)
+        self.assertTrue(updated.strip().endswith(history))
+        self.assertEqual(self.write(data)["status"], "unchanged")
+        self.write({**data, "feature_id": "two"}, code=3)
+        other = self.write({**data, "feature_id": "two", "language": "en", "name": "Orders", "goal": "Export orders",
+                            "current": "Exports two orders", "summary": "First export", "reason": "Requested",
+                            "evidence": [{"status": "unverified", "scenario": "Export", "result": "Pending"}]})
+        self.assertEqual(self.read("Orders")[0]["language"], "en")
+        self.assertIn("## Acceptance criteria", (self.project / other["path"]).read_text(encoding="utf-8"))
+
+    def test_legacy_chinese_history_is_preserved_under_another_default(self):
+        self.execute(self.cli, "language", "--init", self.skill / "assets/language.json")
+        path = self.project / ".understanding/features/order-export.md"
+        path.parent.mkdir()
+        history = '<a id="change-first"></a>\n### 最初的导出\n\n从已有订单生成文件。'
+        path.write_text('<!-- understanding-layer:v1 {"id":"order-export","name":"订单导出",'
+                        '"aliases":[],"issues":[]} -->\n# 订单导出\n\n## 验收目标\n\n导出已付款订单。'
+                        '\n\n## 现在怎么跑\n\n导出当前页。\n\n## 变更历史\n\n'
+                        '<!-- understanding-layer:history -->\n' + history + '\n', encoding="utf-8")
+        hit, = self.read("订单导出")
+        self.assertIsNone(hit["language"])
+        edit = {**self.initial, "language": "zh", "expected_version": hit["version"]}
+        del edit["goal"]
+        self.write(edit)
+        updated = path.read_text(encoding="utf-8")
+        self.assertIn("<!-- understanding-layer:goal -->\n导出已付款订单。", updated)
+        self.assertIn("**未验证 · 跨页**", updated)
+        self.assertTrue(updated.strip().endswith(history))
+        self.assertEqual(self.read("订单导出")[0]["language"], "zh")
+
+    def test_legacy_english_prose_moves_to_english_headings(self):
+        self.execute(self.cli, "language", "--init", self.skill / "assets/language.json")
+        path = self.project / ".understanding/features/export.md"
+        path.parent.mkdir()
+        history = '<a id="change-first"></a>\n### Original export\n\n**验证依据**\n\nExport was verified.'
+        path.write_text('<!-- understanding-layer:v1 {"id":"export","name":"Export","aliases":[],"issues":[]} -->'
+                        '\n# Export\n\n## 验收目标\n\nExport paid orders.\n\n## 现在怎么跑\n\nUses filters.\n\n'
+                        '## 变更历史\n\n<!-- understanding-layer:history -->\n' + history + '\n', encoding="utf-8")
+        hit, = self.read("Export")
+        self.assertIsNone(hit["language"])
+        receipt = self.write({"feature_id": "export", "language": "en", "expected_version": hit["version"],
+                              "change_id": "all-pages", "current": "Exports all pages.", "summary": "Use all pages",
+                              "reason": "The previous export omitted page two.", "evidence": [
+                                  {"status": "unverified", "scenario": "Page two", "result": "Pending."}]})
+        updated = path.read_text(encoding="utf-8")
+        snapshot = updated.split("<!-- understanding-layer:history -->")[0]
+        self.assertIn("## Acceptance criteria", snapshot)
+        self.assertIn("Export paid orders.", snapshot)
+        self.assertNotIn("验收目标", snapshot)
+        self.assertTrue(updated.strip().endswith(history))
+        self.assertEqual(self.read("Export")[0]["language"], "en")
+        self.assertEqual(receipt["status"], "updated")
+
+    def test_competing_glossaries_and_invalid_input(self):
+        en = json.loads((self.skill / "assets/language.json").read_text(encoding="utf-8"))
+        invalid = copy.deepcopy(en)
+        del invalid["languages"]["en"]["failed"]
+        self.execute(self.cli, "language", "--init", "-", payload=invalid, code=2)
+        self.assertEqual(self.execute(self.cli, "language"), "null")
+        alternative = copy.deepcopy(en)
+        alternative["languages"]["en"]["goal"] = "Acceptance goal"
+
+        def initialize(config):
+            return subprocess.run([sys.executable, str(self.cli), "language", "--init", "-"],
+                                  cwd=self.project, input=json.dumps(config).encode(), capture_output=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(initialize, [en, alternative]))
+        self.assertEqual(sorted(result.returncode for result in results), [0, 3],
+                         [result.stderr.decode("utf-8") for result in results])
+        winner = json.loads(next(result.stdout for result in results if result.returncode == 0))
+        self.assertEqual(json.loads(self.execute(self.cli, "language", "--init", "-", payload=winner)), winner)
+        self.assertEqual(json.loads(self.execute(self.cli, "language")), winner)
+
 
 if __name__ == "__main__":
     unittest.main()

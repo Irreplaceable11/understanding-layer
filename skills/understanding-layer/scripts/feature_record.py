@@ -11,7 +11,8 @@ import tempfile
 import unicodedata
 
 sys.dont_write_bytecode = True
-from records import PREFIX, digest, fingerprint, metadata, render, validate_change, validate_ref
+from records import (LEGACY_LABELS, PREFIX, digest, fingerprint, metadata, render,
+                     validate_change, validate_languages, validate_ref)
 
 
 class Conflict(ValueError):
@@ -22,7 +23,7 @@ def project_root(requested):
     if requested:
         root = Path(requested).resolve(strict=True)
         if not root.is_dir():
-            raise ValueError("--root 需要项目目录")
+            raise ValueError("--root requires a project directory")
         return root
     cwd = Path.cwd().resolve(strict=True)
     user_home = Path.home().resolve()
@@ -30,6 +31,7 @@ def project_root(requested):
         if ancestor == user_home:
             break
         if ((ancestor / ".git").exists() or (ancestor / ".understanding/features").is_dir()
+                or (ancestor / ".understanding/language.json").is_file()
                 or (ancestor / ".agents/skills/understanding-layer").is_dir()
                 or (ancestor / ".claude/skills/understanding-layer").is_dir()):
             return ancestor
@@ -37,8 +39,14 @@ def project_root(requested):
 
 
 def contained(root, path):
-    if not path.resolve().is_relative_to(root):
-        raise ValueError(f"记录路径已指向项目外：{path}")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        # On Windows a directory created during resolve() can produce a verbatim drive
+        # prefix for the child only. Verify the actual ancestor before accepting it.
+        if os.name == "nt" and resolved.drive.startswith("\\\\?\\"):
+            if any(parent.exists() and parent.samefile(root) for parent in resolved.parents):
+                return path
+        raise ValueError(f"Record path {path} resolves outside {root}: {resolved}")
     return path
 
 
@@ -105,6 +113,25 @@ def atomic_save(path, data):
         temp.unlink(missing_ok=True)
 
 
+def project_languages(root):
+    path = contained(root, root / ".understanding/language.json")
+    if path.exists():
+        return validate_languages(json.loads(path.read_text(encoding="utf-8-sig")))
+    return None
+
+
+def initialize_languages(root, data):
+    config = validate_languages(data)
+    with feature_lock(root, ".language"):
+        saved = project_languages(root)
+        if saved is None:
+            path = contained(root, root / ".understanding/language.json")
+            atomic_save(path, (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        elif saved != config:
+            raise Conflict("The project already has a glossary. Run language and use the saved terms.")
+    return config
+
+
 def record(root, data):
     change = validate_change(data)
     feature_id = change["feature_id"]
@@ -119,18 +146,32 @@ def record(root, data):
         if existing is not None:
             text = existing.decode("utf-8-sig").replace("\r\n", "\n")
             previous = metadata(text.split("\n", 1)[0], feature_id)
+            if previous["language"] and change.get("language", previous["language"]) != previous["language"]:
+                raise Conflict(f"Write this record in its saved language: {previous['language']}")
             pattern = re.escape(f"{PREFIX}change {cid} ") + r"([0-9a-f]{64}) -->$"
             saved = re.search("^" + pattern, text, re.MULTILINE)
             if saved:
                 if saved[1] != fingerprint(change):
-                    raise Conflict("change_id 已对应不同内容；读取已有详情并核对本次更正")
+                    raise Conflict("This change_id already has different facts. Read the existing entry.")
                 return {**response, "status": "unchanged", "version": version}
         if change["expected_version"] != version:
-            raise Conflict("功能记录已变化，请重新 find 并合并新状态后再写")
+            raise Conflict("The record changed. Run find again and merge the latest state before retrying.")
         for item in change["evidence"]:
             if "ref" in item:
                 validate_ref(item["ref"], root)
-        new_bytes = render(change, previous, text).encode("utf-8")
+        # Older callers write Chinese records without initializing a project glossary.
+        config = project_languages(root) or {"default": "zh", "languages": {}}
+        language = previous.get("language", config["default"])
+        if language is None:  # v1 fixed its headings but never stored the prose language.
+            language = change.get("language", "zh")
+        elif not previous and change.get("language", language) != language:
+            raise Conflict(f"The project's default language is {language}. Check the glossary and retry.")
+        terms = config["languages"].get(language)
+        if terms is None:
+            if language != "zh":
+                raise ValueError(f"Restore the glossary for {language} in .understanding/language.json")
+            terms = LEGACY_LABELS
+        new_bytes = render(change, previous, text, language, terms).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)
         return {**response, "status": "created" if existing is None else "updated",
@@ -138,11 +179,13 @@ def record(root, data):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="查找功能历史，或根据本次证据记录变更")
-    parser.add_argument("--root", help="目标项目根目录，默认从工作目录识别")
+    parser = argparse.ArgumentParser(description="Find feature history and record verified changes")
+    parser.add_argument("--root", help="Target project root (otherwise discovered from the working directory)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("find", help="按名称、别名或需求编号查找").add_argument("query", nargs="?", default="")
-    writer = commands.add_parser("record", help="从 UTF-8 JSON 文件或标准输入读取变更")
+    commands.add_parser("find", help="Search by name, alias or issue ID").add_argument("query", nargs="?", default="")
+    glossary = commands.add_parser("language", help="Read the project's saved language and terms")
+    glossary.add_argument("--init", metavar="FILE", help="Initialize from UTF-8 JSON (use - for stdin)")
+    writer = commands.add_parser("record", help="Read a change from UTF-8 JSON or stdin")
     writer.add_argument("--input", metavar="FILE")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
@@ -152,9 +195,13 @@ def main():
         root = project_root(args.root)
         if args.command == "find":
             result = find(root, args.query)
+        elif args.command == "language" and args.init is None:
+            result = project_languages(root)
         else:
-            raw = Path(args.input).read_bytes() if args.input else sys.stdin.buffer.read()
-            result = record(root, json.loads(raw.decode("utf-8-sig")))
+            source = args.init if args.command == "language" else args.input
+            raw = sys.stdin.buffer.read() if source in (None, "-") else Path(source).read_bytes()
+            data = json.loads(raw.decode("utf-8-sig"))
+            result = initialize_languages(root, data) if args.command == "language" else record(root, data)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (OSError, ValueError) as error:

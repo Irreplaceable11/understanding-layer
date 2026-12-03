@@ -1,15 +1,17 @@
 $metadata
 # $name
 
-## 验收目标
+## $goal_label
 
+<!-- understanding-layer:goal -->
 $goal
+<!-- understanding-layer:end-goal -->
 
-## 现在怎么跑
+## $current_label
 
 $current
 
-## 变更历史
+## $history_label
 
 <!-- understanding-layer:history -->
 $history

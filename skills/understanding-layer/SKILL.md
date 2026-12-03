@@ -1,27 +1,30 @@
 ---
 name: understanding-layer
-description: 在开发或修复功能时回读该功能的验收目标，在行为或关键实现取舍改变后维护项目内的功能历史，并根据实际验证写交付摘要。也用于按功能名查当前行为、过去的修法或验证边界。
+description: Look up a feature's acceptance criteria before developing or fixing it. Maintain its history when behavior or important trade-offs change, summarize verification at handoff, and answer questions about how a feature works or why it changed.
 ---
 
 # Understanding Layer
 
-让开发者在聊天里判断能否交付，隔几周也能按功能名找到当前行为、关键取舍和当时的证据。使用目标项目的语言写记录。
+Keep a readable history for each feature in the project that owns it. Reply in the developer's language. Write the shared record in the project's documentation language.
 
-## 接到需求或回查时
+## Find the feature
 
-用可用的 Python 3.9+ 运行本 Skill 目录中的 `scripts/feature_record.py --root 项目根目录 find "功能名"`。从 Codex 给出的 SKILL.md 路径定位脚本，把当前任务的项目作为 `--root`，这样个人安装和项目安装使用相同的记录。在 Windows 上，若系统 Python 启动器不可用，可用 Codex 桌面提供的 Python 运行时。
+Run `scripts/feature_record.py --root "<project>" find "<name>"` with Python 3.9+. Resolve the script relative to this SKILL.md and pass the target project's root explicitly. On Windows, the Python runtime bundled with Codex Desktop is also suitable.
 
-按名称、别名、需求编号找不到时，空查询列出已有记录，核对候选的验收目标和功能入口。新功能用稳定的英文短 ID，保留用户原话中的验收目标。把一个功能的多轮修复归在同一个 ID 下。
+Search by name, alias or issue ID. An empty query lists all records. Read the matching Markdown and check its goal and entry point before assuming it is the right feature. Reuse its ID across fixes. Give a new feature a short stable ASCII ID and capture what the user expects to be able to do.
 
-回查请求只读。先用一两句回答，再按需要引用记录、具体变更或代码。如果实际代码已经偏离最近的记录，把差异和依据告诉用户。根据历史回答“当时为什么”时，把留下来的理由与今天能推测的取舍区分开。
+For history questions, keep the lookup read-only. Answer the question first and link relevant history. If current code diverges from the record, identify the difference. Distinguish the reason recorded at the time from what you can infer today.
 
-## 开发完成时
+## Choose the record language
 
-用户可见行为、验收边界或值得长期保留的实现取舍发生变化时，用 `record` 保存。纯格式调整正常收尾。多次尝试合成一次有意义的变更；跨功能改动以一个功能为主，在另一个受影响功能里链接到主记录。补录时说明来源，缺少当时的理由就写“当时原因未知”。
+When writing an existing record, use the `language` returned by `find`. A legacy record returns `null`: infer its language from its goal and current behavior, since its template always used Chinese headings. For a new record, use the default returned by `language`. If the project has no saved glossary, choose the language from its explicit documentation policy, then its existing records and team documentation. Use the conversation language when the project offers no guidance.
 
-- 更新整个“现在怎么跑”的简短描述，保留这次没动的关键行为。概括变化和原因，只有真正影响选择时才加入替代方案或具体数据走读。
-- 使用项目已有验证方式。报告具体场景、实际观察和被测版本。代码推断、未执行、实测成功和实测失败分别记录。只测试新版时，只能据此描述新版；模拟通知服务收到调用，只能证明调用发生。摘录必要的输出，避免把令牌、用户数据或完整日志带进仓库。
-- 写入时读 [记录协议](references/record.md)。它包含输入示例、证据要求、版本冲突和重试的处理方式。用脚本返回的文件路径和锚点链接到记录。
-- 在原来的完成回复中用一两句说明行为、验证依据和影响交付的缺口。还有验收失败就明确指出。用当前聊天支持的本地文件链接；不支持锚点时链接到文件并给出变更标题。开发者可以就此结束，也可以追问取舍。
+Before the first write, initialize the project glossary as described in the [record protocol](references/record.md#project-language). Supply idiomatic section headings and evidence labels in the chosen language. Use the saved terminology for subsequent writes. Translate explanatory prose where needed and preserve literal commands, output, errors and identifiers.
 
-只有歧义会改变业务行为、且无法从已有需求或记录中解决时，才请开发者判断。无需逐项确认、做预测题或手动选择工作模式。
+## Record a change
+
+Save one meaningful entry when user-visible behavior, acceptance criteria or an important implementation choice changes. Routine formatting needs no entry. Consolidate attempts from the same fix. For a change spanning features, put details under the primary feature and cross-reference it where useful.
+
+- Update the full current behavior, retaining relevant boundaries. Explain what changed and why. For backfilled history, identify the source and acknowledge an unknown reason.
+- Use the project's usual verification. Give the scenario, the tested revision and the actual observation. Distinguish successful checks, failures, code inference and untested behavior. A mocked delivery confirms a call to the mock. Quote just enough output to support the claim and omit sensitive data.
+- Follow the [record protocol](references/record.md) for evidence fields, writes and conflicts. Use the returned path and change anchor. In the final reply, summarize the behavior, verification and outstanding acceptance gaps in the developer's language. When the chat cannot link to an anchor, link to the file and name the change.

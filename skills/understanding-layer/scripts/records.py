@@ -11,10 +11,18 @@ from urllib.parse import urlsplit
 
 PREFIX = "<!-- understanding-layer:"
 HISTORY = PREFIX + "history -->"
-HEAD = PREFIX + "v1 "
+LEGACY_HEAD = PREFIX + "v1 "
+HEAD = PREFIX + "v2 "
+GOAL_START = PREFIX + "goal -->"
+GOAL_END = PREFIX + "end-goal -->"
 ID_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "feature.md"
-STATES = {
+STATES = ("observed", "failed", "inferred", "unverified")
+LEGACY_LABELS = {
+    "goal": "验收目标", "current": "现在怎么跑", "history": "变更历史",
+    "change_revision": "关联代码版本", "previous_goal": "当时的验收目标",
+    "change_behavior": "这次变更后的行为", "evidence": "验证依据", "details": "修法与取舍",
+    "method": "方法", "revision": "被测版本", "ref": "依据", "output": "运行输出摘录",
     "observed": "已实测",
     "failed": "验证失败",
     "inferred": "代码推断",
@@ -30,32 +38,48 @@ def identifier(value, field):
     if (not isinstance(value, str) or len(value) > 80
             or not re.fullmatch(ID_PATTERN, value)
             or re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[1-9]", value)):
-        raise ValueError(f"{field} 需使用可作文件名的小写字母、数字和连字符（最多 80 字符）")
+        raise ValueError(f"{field} must be a filename-safe lowercase ASCII ID (up to 80 characters)")
     return value
 
 
 def plain(value, field, single_line=False):
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{field} 需要非空文本")
+        raise ValueError(f"{field} requires nonempty text")
     value = value.strip().replace("\r\n", "\n")
     if (PREFIX in value or '<a id="change-' in value or "\x00" in value
             or "\r" in value or (single_line and "\n" in value)):
-        raise ValueError(f"{field} 含有不支持的换行、控制字符或记录标记")
+        raise ValueError(f"{field} contains a reserved marker or an unsupported line break or control character")
     return value
 
 
 def only_keys(obj, keys, where):
     if not isinstance(obj, dict):
-        raise ValueError(f"{where} 需要 JSON 对象")
+        raise ValueError(f"{where} must be a JSON object")
     unexpected = set(obj) - set(keys.split())
     if unexpected:
-        raise ValueError(f"{where} 有未知字段：{', '.join(sorted(unexpected))}")
+        raise ValueError(f"Unknown fields in {where}: {', '.join(sorted(unexpected))}")
 
 
 def labels(values, field):
     if not isinstance(values, list):
-        raise ValueError(f"{field} 需要文本数组")
+        raise ValueError(f"{field} must be an array of strings")
     return list(dict.fromkeys(plain(v, field, single_line=True) for v in values))
+
+
+def validate_languages(config):
+    only_keys(config, "default languages", "language.json")
+    default = plain(config.get("default"), "default", single_line=True)
+    languages = config.get("languages")
+    if not isinstance(languages, dict) or default not in languages:
+        raise ValueError("language.json needs a complete glossary for the default language")
+    for key, terms in languages.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", key):
+            raise ValueError("Use a language tag such as fr, pt-BR or zh-Hant")
+        if not isinstance(terms, dict) or terms.keys() != LEGACY_LABELS.keys():
+            raise ValueError(f"The glossary for {key} must define these labels: {', '.join(LEGACY_LABELS)}")
+        for field, value in terms.items():
+            terms[field] = plain(value, field, single_line=True)
+    return {"default": default, "languages": languages}
 
 
 def validate_ref(value, root):
@@ -64,7 +88,7 @@ def validate_ref(value, root):
     path = (root / value).resolve()
     if (PureWindowsPath(value).drive or Path(value).is_absolute()
             or not path.is_relative_to(root) or not path.is_file()):
-        raise ValueError(f"ref 需要 HTTPS 链接或项目内已存在的文件：{value}")
+        raise ValueError(f"ref requires an HTTPS URL or an existing file inside the project: {value}")
 
 
 def validate_evidence(item):
@@ -72,24 +96,26 @@ def validate_evidence(item):
     checked = {k: plain(v, k, single_line=(k != "output")) for k, v in item.items()}
     for field in ("status", "scenario", "result"):
         if field not in checked:
-            raise ValueError(f"evidence 缺少 {field}")
+            raise ValueError(f"Evidence is missing {field}")
     state = checked["status"]
     if state not in STATES:
-        raise ValueError(f"不支持的证据状态：{state}")
+        raise ValueError(f"Unknown evidence status: {state}")
     if state in ("observed", "failed"):
         if not {"method", "revision"} <= checked.keys() or not ({"ref", "output"} & checked.keys()):
-            raise ValueError("实测和失败记录需要 method、revision，以及真实输出 output 或报告 ref")
+            raise ValueError("Observed and failed evidence require method, revision and either output or ref")
     return checked
 
 
 def validate_change(data):
-    only_keys(data, "feature_id change_id expected_version name goal current summary reason "
+    only_keys(data, "feature_id change_id expected_version language name goal current summary reason "
               "aliases issues evidence details date revision", "record")
     clean = {k: identifier(data.get(k), k) for k in ("feature_id", "change_id")}
     version = data.get("expected_version")
     if not isinstance(version, str) or not re.fullmatch(r"new|[0-9a-f]{64}", version):
-        raise ValueError("expected_version 使用 find 返回的 version；首次建档填 new")
+        raise ValueError("Use the version from find for expected_version, or new for a new record")
     clean["expected_version"] = version
+    if "language" in data:
+        clean["language"] = plain(data["language"], "language", single_line=True)
     for key in ("current", "summary", "reason"):
         clean[key] = plain(data.get(key), key, single_line=(key == "summary"))
     for key in ("name", "goal", "details", "revision"):
@@ -98,28 +124,32 @@ def validate_change(data):
     for key in ("aliases", "issues"):
         clean[key] = labels(data.get(key, []), key)
     if not isinstance(data.get("evidence"), list) or not data["evidence"]:
-        raise ValueError("至少描述一个场景的证据或未验证原因")
+        raise ValueError("Include evidence or an unverified result for at least one scenario")
     clean["evidence"] = [validate_evidence(item) for item in data["evidence"]]
     if "date" in data:
         day = plain(data["date"], "date")
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
-            raise ValueError("date 使用 YYYY-MM-DD")
+            raise ValueError("Use YYYY-MM-DD for date")
         clean["date"] = date.fromisoformat(day).isoformat()
     return clean
 
 
 def fingerprint(change):
-    facts = {k: v for k, v in change.items() if k != "expected_version"}
+    # Language selects the presentation. Old receipts hashed only the change facts.
+    facts = {k: v for k, v in change.items() if k not in ("expected_version", "language")}
     return digest(json.dumps(facts, sort_keys=True, ensure_ascii=False).encode())
 
 
 def metadata(line, feature_id):
-    if not line.startswith(HEAD) or not line.endswith(" -->"):
-        raise ValueError(f"{feature_id} 的记录头无法识别")
-    meta = json.loads(line[len(HEAD):-4])
-    only_keys(meta, "id name aliases issues", "功能记录头")
+    legacy = line.startswith(LEGACY_HEAD)
+    prefix = LEGACY_HEAD if legacy else HEAD
+    if not line.startswith(prefix) or not line.endswith(" -->"):
+        raise ValueError(f"Unrecognized record header for {feature_id}")
+    meta = json.loads(line[len(prefix):-4])
+    only_keys(meta, "id name aliases issues" if legacy else "id name aliases issues language", "record header")
+    meta["language"] = None if legacy else plain(meta.get("language"), "language", single_line=True)
     if meta.get("id") != feature_id:
-        raise ValueError(f"{feature_id} 的文件名与记录 ID 不符")
+        raise ValueError(f"Record ID does not match filename: {feature_id}")
     plain(meta.get("name"), "name", single_line=True)
     for key in ("aliases", "issues"):
         labels(meta.get(key), key)
@@ -129,36 +159,37 @@ def metadata(line, feature_id):
 def read_sections(document):
     top, separator, history = document.partition("\n" + HISTORY + "\n")
     if not separator or document.count(HISTORY) != 1:
-        raise ValueError("记录的历史标记缺失或重复，请恢复标记后重新读取")
-    # The goal can be edited directly in Markdown and persists across later writes.
-    goal_marker = "\n## 验收目标\n"
-    current_marker = "\n## 现在怎么跑\n"
-    if top.count(goal_marker) != 1 or top.count(current_marker) != 1:
-        raise ValueError("记录的目标或当前行为标题缺失或重复")
-    goal = top.split(goal_marker, 1)[1].split(current_marker, 1)[0].strip()
+        raise ValueError("Restore the missing or duplicated history marker before updating")
+    if document.startswith(LEGACY_HEAD):
+        start, end = "\n## 验收目标\n", "\n## 现在怎么跑\n"
+    else:
+        start, end = f"\n{GOAL_START}\n", f"\n{GOAL_END}\n"
+    if top.count(start) != 1 or top.count(end) != 1 or top.index(start) >= top.index(end):
+        raise ValueError("Restore the missing, duplicated or misplaced goal boundaries before updating")
+    goal = top.split(start, 1)[1].split(end, 1)[0].strip()
     return goal, history.strip()
 
 
-def evidence_lines(item):
-    lines = [f"- **{STATES[item['status']]} · {item['scenario']}**　{item['result']}"]
-    for key, label in (("method", "方法"), ("revision", "被测版本"), ("ref", "依据")):
+def evidence_lines(item, terms):
+    lines = [f"- **{terms[item['status']]} · {item['scenario']}** {item['result']}"]
+    for key in ("method", "revision", "ref"):
         if key in item:
-            lines.append(f"  - {label}：{item[key]}")
+            lines.append(f"  - **{terms[key]}** {item[key]}")
     if "output" in item:
-        lines.append("  - 运行输出摘录")
+        lines.append(f"  - {terms['output']}")
         lines.append("")
-        lines.extend("        " + line for line in item["output"].splitlines())
+        lines.extend("        " + line if line else "" for line in item["output"].splitlines())
         lines.append("")
     return lines
 
 
-def render(change, previous, old_text):
+def render(change, previous, old_text, language, terms):
     previous_goal, history = read_sections(old_text) if old_text else ("", "")
     name = change.get("name", previous.get("name"))
     goal = change.get("goal", previous_goal)
     if not name or not goal:
-        raise ValueError("首次建档需要功能 name 和验收 goal")
-    meta = {"id": change["feature_id"], "name": name}
+        raise ValueError("A new record requires name and goal")
+    meta = {"id": change["feature_id"], "name": name, "language": language}
     for key in ("aliases", "issues"):
         meta[key] = list(dict.fromkeys(previous.get(key, []) + change[key]))
     if previous.get("name") and previous["name"] != name and previous["name"] not in meta["aliases"]:
@@ -169,18 +200,20 @@ def render(change, previous, old_text):
              f"### {change.get('date', date.today().isoformat())} · {change['summary']}",
              "", change["reason"], ""]
     if "revision" in change:
-        entry.extend(["**关联代码版本**　" + change["revision"], ""])
+        entry.extend([f"**{terms['change_revision']}** {change['revision']}", ""])
     if goal != previous_goal:
-        entry.extend(["**当时的验收目标**", "", goal, ""])
-    entry.extend(["**这次变更后的行为**", "", change["current"], "", "**验证依据**", ""])
+        entry.extend([f"**{terms['previous_goal']}**", "", goal, ""])
+    entry.extend([f"**{terms['change_behavior']}**", "", change["current"], "", f"**{terms['evidence']}**", ""])
     for item in change["evidence"]:
-        entry.extend(evidence_lines(item))
+        entry.extend(evidence_lines(item, terms))
     if "details" in change:
-        entry.extend(["", "**修法与取舍**", "", change["details"]])
+        entry.extend(["", f"**{terms['details']}**", "", change["details"]])
     if history:
         entry.extend(["", history])
     template = Template(TEMPLATE.read_text(encoding="utf-8"))
     result = template.substitute(metadata=HEAD + safe_meta + " -->", name=name, goal=goal,
-                                 current=change["current"], history="\n".join(entry).rstrip())
-    read_sections(result)  # A heading inside a supplied snapshot must not break the next update.
+                                 current=change["current"], history="\n".join(entry).rstrip(),
+                                 goal_label=terms["goal"], current_label=terms["current"],
+                                 history_label=terms["history"])
+    read_sections(result)
     return result.rstrip() + "\n"

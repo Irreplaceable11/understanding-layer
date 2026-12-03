@@ -46,7 +46,7 @@ Understanding Layer 服务这两个时刻。**交付时**，开发者在原来�
 | MCP server | 通过统一的工具或资源接口，让不同客户端接入同一份记录 | 等出现无法直接读取项目文件的客户端，或确实要共享远端历史时，再给同一套读写逻辑加适配层。[MCP 架构说明](https://modelcontextprotocol.io/docs/learn/architecture) |
 | 网页或 IDE 扩展 | 在复杂变更里并排查看输入、状态和对应代码 | 先让 Markdown 详情可用。若实际使用中反复需要逐步走读，再复用附录的页面原型 |
 
-默认使用本地 Codex 和 Python 3.9+。个人安装将 Skill 放在 `~/.agents/skills/understanding-layer/`。项目安装使用 `.agents/skills/understanding-layer/`，并把一条启用规则合入项目的 `AGENTS.md`。Codex 可按描述选用 Skill，也支持显式引用 `$understanding-layer`。每次写入都以当前业务项目为根目录。[Codex Skills 指南](https://developers.openai.com/codex/skills/)
+默认使用本地 Codex 和 Python 3.9+。个人用户可在 Codex 里用 `$skill-installer` 安装仓库中的 Skill。团队可将 Skill 放在项目的 `.agents/skills/understanding-layer/`，也可用项目安装脚本把一条启用规则合入 `AGENTS.md`。Codex 可按描述选用 Skill，也支持显式引用 `$understanding-layer`。每次写入都以当前业务项目为根目录。[安装说明](../README.zh-CN.md#安装到-codex) · [Codex Skills 指南](https://developers.openai.com/codex/skills/)
 
 建议的启用规则：
 

@@ -1,17 +1,42 @@
-<!-- understanding-layer:v1 {"id": "feature-history", "name": "功能历史", "aliases": ["交付摘要", "跨会话回查"], "issues": []} -->
+<!-- understanding-layer:v2 {"id": "feature-history", "name": "功能历史", "language": "zh", "aliases": ["交付摘要", "跨会话回查"], "issues": []} -->
 # 功能历史
 
 ## 验收目标
 
+<!-- understanding-layer:goal -->
 开发者能在交付时看清证据，并在新会话按功能名找回历次改动和原因。
+<!-- understanding-layer:end-goal -->
 
 ## 现在怎么跑
 
-Codex 可按个人或项目启用 Skill。每个业务项目各自保存 Markdown，先读验收目标与当前行为，再看历次变更、取舍和证据。
+Codex 可按个人或项目安装 Skill，用开发者的语言解释交付结果。每个项目单独保存功能记录及语言术语。记录包含当前目标、行为和历次变更的验证依据。新功能采用项目默认语言，已有记录沿用正文语言。
 
 ## 变更历史
 
 <!-- understanding-layer:history -->
+<a id="change-project-record-language"></a>
+<!-- understanding-layer:change project-record-language dbcd0c8e55293f1b5f41b4c65725f01edf9d94f589be86a22eb57ccf2777169c -->
+### 2026-12-02 · 功能记录沿用项目语言和术语
+
+同一项目可能有使用不同语言的开发者。团队需要用熟悉的术语阅读记录，并保持命令、测试输出和历史引用的原意。
+
+**这次变更后的行为**
+
+Codex 可按个人或项目安装 Skill，用开发者的语言解释交付结果。每个项目单独保存功能记录及语言术语。记录包含当前目标、行为和历次变更的验证依据。新功能采用项目默认语言，已有记录沿用正文语言。
+
+**验证依据**
+
+- **已实测 · 项目级术语、默认语言切换和旧版记录续写** 加拿大法语记录跨进程继续使用原语言，修改默认语言后新增记录使用英语。旧版中文及英文正文均可追加，原有历史和锚点得到保留。
+  - **方法** python -X utf8 -m unittest discover -s tests -v
+  - **被测版本** 工作区 install.py、tests/test_delivery.py、Skill 包文件清单 SHA-256 a01a69a43fd72f863b43c83d39a62a168a1c6253b35d702055dcec9a5d9c6d8d
+  - 运行输出摘录
+
+        Ran 14 tests in 7.766s
+
+        OK
+
+- **未验证 · 模型自动选择语言和生成译法** 这轮验证覆盖脚本与文件。不同语言真实聊天里的选择和术语质量尚未逐一验证。
+
 <a id="change-default-codex-host"></a>
 <!-- understanding-layer:change default-codex-host 051dcfd7eacbeb85d5665b7baadd9d7491fdf3181c5336077d58ca19f473d85e -->
 ### 2026-12-01 · 默认安装和使用环境改为 Codex

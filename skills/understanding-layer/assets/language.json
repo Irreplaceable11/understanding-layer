@@ -1,0 +1,23 @@
+{
+  "default": "en",
+  "languages": {
+    "en": {
+      "goal": "Acceptance criteria",
+      "current": "Current behavior",
+      "history": "Change history",
+      "change_revision": "Code revision",
+      "previous_goal": "Acceptance criteria at the time",
+      "change_behavior": "Behavior after this change",
+      "evidence": "Verification evidence",
+      "details": "Implementation and trade-offs",
+      "method": "Method",
+      "revision": "Tested revision",
+      "ref": "Reference",
+      "output": "Output excerpt",
+      "observed": "Verified",
+      "failed": "Verification failed",
+      "inferred": "Inferred from code",
+      "unverified": "Unverified"
+    }
+  }
+}
