@@ -2,16 +2,18 @@
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
 
 sys.dont_write_bytecode = True
-from records import (LEGACY_LABELS, PREFIX, digest, fingerprint, metadata, render,
+from records import (LEGACY_LABELS, PREFIX, digest, file_name, fingerprint, metadata, render,
                      validate_change, validate_languages, validate_ref)
 
 
@@ -52,6 +54,58 @@ def contained(root, path):
 
 def normalized(value):
     return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def file_content(root, name):
+    path = contained(root, root / file_name(name))
+    try:
+        return path.read_bytes().replace(b"\r\n", b"\n")
+    except FileNotFoundError:
+        return None
+
+
+def git_revision(root):
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True)
+
+    try:
+        inside = git("rev-parse", "--is-inside-work-tree")
+    except FileNotFoundError:
+        return None
+    if inside.stdout.strip() != b"true":
+        return None
+    head = git("rev-parse", "--verify", "HEAD")
+    revision = head.stdout.decode("ascii").strip()[:7] if head.returncode == 0 else "unborn"
+    status = git("status", "--porcelain", "--untracked-files=normal")
+    if status.returncode:
+        raise ValueError(status.stderr.decode("utf-8", errors="replace"))
+    return "git " + revision + ("+dirty" if status.stdout else "")
+
+
+def revision_snapshot(root, files):
+    revision = git_revision(root)
+    hashes = {}
+    if files:
+        combined = hashlib.sha256()
+        for name in sorted({file_name(v) for v in files}):
+            content = file_content(root, name)
+            combined.update(name.encode("utf-8") + b"\0")
+            if content is None:
+                hashes[name] = "deleted"
+                combined.update(b"deleted\0")
+            else:
+                hashes[name] = digest(content)
+                combined.update(str(len(content)).encode("ascii") + b"\0")
+                combined.update(content)
+        suffix = "files sha256:" + combined.hexdigest()[:12]
+        revision = f"{revision} {suffix}" if revision else suffix
+    if revision is None:
+        raise ValueError("Outside a Git working tree, supply --files to identify the tested revision")
+    return revision, hashes
+
+
+def compute_revision(root, files):
+    return revision_snapshot(root, files)[0]
 
 
 def find(root, query):
@@ -134,6 +188,7 @@ def initialize_languages(root, data):
 
 def record(root, data):
     change = validate_change(data)
+    fact_hash = fingerprint(change)
     feature_id = change["feature_id"]
     cid = change["change_id"]
     path = contained(root, root / ".understanding/features" / (feature_id + ".md"))
@@ -151,7 +206,7 @@ def record(root, data):
             pattern = re.escape(f"{PREFIX}change {cid} ") + r"([0-9a-f]{64}) -->$"
             saved = re.search("^" + pattern, text, re.MULTILINE)
             if saved:
-                if saved[1] != fingerprint(change):
+                if saved[1] != fact_hash:
                     raise Conflict("This change_id already has different facts. Read the existing entry.")
                 return {**response, "status": "unchanged", "version": version}
         if change["expected_version"] != version:
@@ -171,7 +226,9 @@ def record(root, data):
             if language != "zh":
                 raise ValueError(f"Restore the glossary for {language} in .understanding/language.json")
             terms = LEGACY_LABELS
-        new_bytes = render(change, previous, text, language, terms).encode("utf-8")
+        if change.get("files"):
+            change["revision"] = compute_revision(root, change["files"])
+        new_bytes = render(change, previous, text, language, terms, fact_hash).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)
         return {**response, "status": "created" if existing is None else "updated",

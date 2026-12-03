@@ -66,6 +66,14 @@ def labels(values, field):
     return list(dict.fromkeys(plain(v, field, single_line=True) for v in values))
 
 
+def file_name(value):
+    value = plain(value, "files", single_line=True)
+    if ("\\" in value or PureWindowsPath(value).drive or value.startswith("/")
+            or ".." in value.split("/") or Path(value) == Path(".")):
+        raise ValueError(f"Use a project-relative POSIX file path without '..': {value}")
+    return Path(value).as_posix()
+
+
 def validate_languages(config):
     only_keys(config, "default languages", "language.json")
     default = plain(config.get("default"), "default", single_line=True)
@@ -108,7 +116,7 @@ def validate_evidence(item):
 
 def validate_change(data):
     only_keys(data, "feature_id change_id expected_version language name goal current summary reason "
-              "aliases issues evidence details date revision", "record")
+              "aliases issues evidence details date revision files", "record")
     clean = {k: identifier(data.get(k), k) for k in ("feature_id", "change_id")}
     version = data.get("expected_version")
     if not isinstance(version, str) or not re.fullmatch(r"new|[0-9a-f]{64}", version):
@@ -123,6 +131,8 @@ def validate_change(data):
             clean[key] = plain(data[key], key, single_line=(key in ("name", "revision")))
     for key in ("aliases", "issues"):
         clean[key] = labels(data.get(key, []), key)
+    if "files" in data:
+        clean["files"] = sorted({file_name(v) for v in labels(data["files"], "files")})
     if not isinstance(data.get("evidence"), list) or not data["evidence"]:
         raise ValueError("Include evidence or an unverified result for at least one scenario")
     clean["evidence"] = [validate_evidence(item) for item in data["evidence"]]
@@ -183,7 +193,7 @@ def evidence_lines(item, terms):
     return lines
 
 
-def render(change, previous, old_text, language, terms):
+def render(change, previous, old_text, language, terms, fact_hash):
     previous_goal, history = read_sections(old_text) if old_text else ("", "")
     name = change.get("name", previous.get("name"))
     goal = change.get("goal", previous_goal)
@@ -196,7 +206,7 @@ def render(change, previous, old_text, language, terms):
         meta["aliases"].append(previous["name"])
     safe_meta = json.dumps(meta, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     cid = change["change_id"]
-    entry = [f'<a id="change-{cid}"></a>', f"{PREFIX}change {cid} {fingerprint(change)} -->",
+    entry = [f'<a id="change-{cid}"></a>', f"{PREFIX}change {cid} {fact_hash} -->",
              f"### {change.get('date', date.today().isoformat())} · {change['summary']}",
              "", change["reason"], ""]
     if "revision" in change:
