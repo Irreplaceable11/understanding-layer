@@ -26,7 +26,7 @@ From this repository, `python install.py --user` installs the local copy into `~
 2. In another chat, report that only the current page was exported. Codex can recover the original goal and add the fix, reason and evidence to the same file.
 3. Later, ask “How does order export work now, and why did we change pagination?” or invoke `$understanding-layer` explicitly.
 
-Open `.understanding/features/` to see current behavior followed by changes, newest first. Each entry distinguishes observed results, failures, code inference and untested scenarios. See the [history of this feature](.understanding/features/feature-history.md) for an example in Chinese.
+Open `.understanding/features/` to see current behavior, outstanding risks and changes, newest first. The `run` command captures successful and failed checks. Records label external reports, code inference and unverified scenarios separately. See the [history of this feature](.understanding/features/feature-history.md) for an example in Chinese.
 
 ## Chat and record languages
 
@@ -38,8 +38,10 @@ Existing records keep their language. On the next update to a record made with t
 
 ## Development
 
+Run the suite directly with `python -m unittest discover -s tests -v`. To save its evidence, use the wrapper and check the returned status.
+
 ```shell
-python -m unittest discover -s tests -v
+python skills/understanding-layer/scripts/feature_record.py --root . run --scenario "Full suite" --cmd "python -m unittest discover -s tests -v" --files tests/test_delivery.py
 ```
 
 The tests install the skill in temporary projects and exercise cross-session history, evidence, retries, concurrent updates and project glossaries. See the [record protocol](skills/understanding-layer/references/record.md) for the write format and the [design notes](docs/design.md) for the original product design (in Chinese).

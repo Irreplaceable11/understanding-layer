@@ -8,7 +8,7 @@ Run the installed `scripts/feature_record.py` with Python 3.9+. Pass the target 
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . language
 ```
 
-This read-only command returns the project glossary or JSON `null`. Before the first write, start with [assets/language.json](../assets/language.json). For English, use that file directly. For another language, copy it to a temporary file, replace both occurrences of the `en` language tag with the chosen tag (for example `fr-CA`), and translate all 16 label values into the team's terminology. Keep the keys intact. Codex prepares the glossary as part of the task.
+This read-only command returns the project glossary or JSON `null`. Before the first write, start with [assets/language.json](../assets/language.json). For English, use that file directly. For another language, copy it to a temporary file, replace both occurrences of the `en` language tag with the chosen tag (for example `fr-CA`), and translate the label values into the team's terminology. Keep the keys intact. Older glossaries remain valid. They can add the new labels whenever needed. Missing new labels use Chinese for zh language tags and English otherwise.
 
 ```shell
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . language --init glossary.json
@@ -20,14 +20,29 @@ Teams can edit the saved labels. The next write uses the new wording for the sna
 
 Include the selected language tag in the change payload. For a legacy record, `find` returns `language: null`. Read the existing prose to identify its language. If needed, add its glossary under `languages`, keeping the project default. The original Chinese terms are built in for `zh`. The first substantive update saves the tag and adds hidden section markers while preserving historical entries. Keep those markers when manually editing Markdown.
 
+## Run a check
+
+From the project root, run the same shell command you would use to verify the scenario.
+
+```shell
+python .agents/skills/understanding-layer/scripts/feature_record.py --root . run --scenario "First gateway timeout" --cmd "python -m unittest tests.test_retry -v" --files src/order.py src/retry.py
+```
+
+The shell runs in the target project. Its combined stdout and stderr are captured. The JSON result gives the `run_id`, `status`, child `exit_code`, `revision` and output excerpt. The default timeout is 300 seconds. Override it with `--timeout SECONDS`. A timeout records a failure with code 124 and a timeout message. A captured failure still returns CLI exit code 0. Inspect the JSON status when using the wrapper in CI.
+
+The revision is sampled before execution. It includes the Git HEAD prefix and `+dirty` for workspace changes. An unborn HEAD is labeled `git unborn`. Supply relevant files to include a digest over sorted paths and their CRLF-normalized contents. Outside Git, `run` requires `--files`. The command and captured output redact assignments to token, secret, password and API-key names. The excerpt retains the first and last 1,000 characters of longer output and gives the omitted character count.
+
+The ignored local directory `.understanding/.runs/` stores the timestamp, duration, command, revision, exit code, excerpt and SHA-256 digest for each run. The run ID is the first 12 hex digits of its digest. The agent can write to this directory. This mechanism guards against accidental misreporting. Someone who controls the workspace can deliberately fabricate a receipt.
+
 ## Find and write
 
 ```shell
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . find "payment"
+python .agents/skills/understanding-layer/scripts/feature_record.py --root . find "payment" --file src/retry.py
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . record --input change.json
 ```
 
-Omit `--input` to supply JSON on stdin. Use actual task facts in place of this illustrative example.
+Omit `--input` to supply JSON on stdin. This example can be written to a fresh project initialized with the English glossary. Its manual observation illustrates the `reported` status.
 
 ```json
 {
@@ -42,13 +57,18 @@ Omit `--input` to supply JSON on stdin. Use actual task facts in place of this i
   "current": "The order stays pending and the payment request enters the retry queue.",
   "summary": "Queue the first retry after a timeout",
   "reason": "A single gateway timeout used to end the payment attempt.",
+  "files": ["src/order.py", "src/retry.py"],
+  "behavior": [
+    {"scenario": "First timeout", "before": "The payment attempt ended.", "after": "The order enters the retry queue.", "evidence": "Manual gateway check"}
+  ],
+  "assumptions": [
+    {"text": "The gateway deduplicates retry requests.", "risk": "A second charge could be issued.", "status": "open"}
+  ],
   "evidence": [
     {
-      "status": "observed",
-      "scenario": "First timeout from a simulated gateway",
-      "method": "test_first_timeout_queues_order",
-      "revision": "payment module blob 4ed017f (example)",
-      "result": "The order stayed pending and one retry entered the queue.",
+      "status": "reported",
+      "scenario": "Manual gateway check",
+      "result": "A tester reported one queued retry.",
       "output": "status=pending, queue_size=1"
     },
     {
@@ -62,8 +82,22 @@ Omit `--input` to supply JSON on stdin. Use actual task facts in place of this i
 
 - Use lowercase ASCII letters, digits and single separating hyphens for `feature_id` and `change_id`. New records require `name`, `goal` and `expected_version: "new"`. For updates, use the version from `find`. Omitting `goal` preserves the saved goal, including direct edits. Renaming a feature retains its old name as an alias.
 - Supply `current`, `summary`, `reason` and at least one evidence item on every write. Update `goal` when acceptance criteria change and explain why. Optional `details` can hold trade-offs, code references or links to related records. Optional `date` uses YYYY-MM-DD and defaults to the local date. Identify backfilled entries.
-- Each evidence item needs `scenario`, `status` and `result`. For `observed` and `failed`, supply `method`, the tested `revision` and an actual `output` excerpt or a report `ref`. Use `inferred` for code inspection and `unverified` for outstanding checks. Preserve these status keys in every language.
-- Use a tested commit, CI build or relevant workspace file hash for evidence. Preserve the original revision when citing an earlier result. An optional top-level `revision` identifies the code change itself. A report `ref` can point to an existing project-relative file or an HTTPS URL. Check that its contents support the conclusion.
+- `files` accepts project-relative POSIX file paths, including deleted files. Absolute paths and `..` components are invalid. With files, the script computes the change revision and stores each supplied file's hash (or `deleted`). Previous files stay tracked. Existing calls can still supply a top-level `revision` without files.
+- `find --file` matches a tracked path, intersecting any name query. Each hit lists files whose contents or presence changed under `stale`. A legacy record without file hashes returns an empty list. An empty list only covers tracked paths.
+- Each `behavior` row has `scenario`, `before` and `after`. Its optional `evidence` names an evidence scenario from the same change. The comparison shows the associated evidence status. When multiple checks share the scenario it shows each distinct status. Describe the source for the earlier behavior if only the new version was run.
+- Each assumption needs `text` and `risk`. Reuse the same text to update its risk or status. The snapshot lists the latest `open` (default) and `needs_fix` items. An `accepted` decision stays in history and leaves the outstanding list.
+
+## Evidence
+
+| Status | What to supply | What it establishes |
+| --- | --- | --- |
+| `observed` | The run's exact `scenario` and `run` ID, plus optional `result` | The command exited 0. Check its assertions before claiming acceptance. |
+| `failed` | The same fields as `observed` | The command failed or timed out. Explain the failing observation. |
+| `reported` | A `scenario` and an output excerpt or `ref`, optionally a `result` | A person or CI reported the result. External reports alone cannot establish acceptance. |
+| `inferred` | A `scenario` and a `result` | Code inspection supports the conclusion. |
+| `unverified` | A `scenario` and a `result` | The stated scenario still needs verification. |
+
+To use the run above, set an evidence item's status to the returned status, its scenario to `First gateway timeout`, and its `run` to the returned ID. Link any behavior row to that scenario. The writer verifies the receipt digest, ID, scenario and exit status, then fills in the method, tested revision and output. A report reference must be an HTTPS URL or an existing file inside the project. Preserve literal commands and original observations.
 
 ## Receipts and retries
 

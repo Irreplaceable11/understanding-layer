@@ -11,9 +11,9 @@ Keep a readable history for each feature in the project that owns it. Reply in t
 
 Run `scripts/feature_record.py --root "<project>" find "<name>"` with Python 3.9+. Resolve the script relative to this SKILL.md and pass the target project's root explicitly. On Windows, the Python runtime bundled with Codex Desktop is also suitable.
 
-Search by name, alias or issue ID. An empty query lists all records. Read the matching Markdown and check its goal and entry point before assuming it is the right feature. Reuse its ID across fixes. Give a new feature a short stable ASCII ID and capture what the user expects to be able to do.
+Search by name, alias or issue ID. An empty query lists all records. Add `--file path/to/file` to select features tracking that file. Read the matching Markdown and check its goal and entry point. Reuse its ID across fixes. Give a new feature a short stable ASCII ID and capture its acceptance criteria.
 
-For history questions, keep the lookup read-only. Answer the question first and link relevant history. If current code diverges from the record, identify the difference. Distinguish the reason recorded at the time from what you can infer today.
+For history questions, keep the lookup read-only. When `stale` lists paths, first tell the user the record may be out of date and name the changed paths. Check current behavior before answering, link the relevant history, and distinguish the recorded reason from today's inference.
 
 ## Choose the record language
 
@@ -26,5 +26,6 @@ Before the first write, initialize the project glossary as described in the [rec
 Save one meaningful entry when user-visible behavior, acceptance criteria or an important implementation choice changes. Routine formatting needs no entry. Consolidate attempts from the same fix. For a change spanning features, put details under the primary feature and cross-reference it where useful.
 
 - Update the full current behavior, retaining relevant boundaries. Explain what changed and why. For backfilled history, identify the source and acknowledge an unknown reason.
-- Use the project's usual verification. Give the scenario, the tested revision and the actual observation. Distinguish successful checks, failures, code inference and untested behavior. A mocked delivery confirms a call to the mock. Quote just enough output to support the claim and omit sensitive data.
-- Follow the [record protocol](references/record.md) for evidence fields, writes and conflicts. Use the returned path and change anchor. In the final reply, summarize the behavior, verification and outstanding acceptance gaps in the developer's language. When the chat cannot link to an anchor, link to the file and name the change.
+- Execute the project's check with `run --scenario … --cmd … --files …` and keep its run ID. Report external CI and manual observations as `reported`. A mocked delivery establishes that the mock received a call.
+- Send the affected project-relative `files` with `record` so the script computes the revision. Include `behavior` for changed scenarios and `assumptions` for implicit decisions that carry risk. Follow the [record protocol](references/record.md) for evidence fields, writes and conflicts.
+- Before writing the completion reply, read the [handoff guide](references/summary.md). Use the returned path and change anchor. When the chat can link only to a file, name the change alongside the link.

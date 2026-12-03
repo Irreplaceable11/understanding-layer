@@ -26,7 +26,7 @@ $skill-installer 请安装 https://github.com/Irreplaceable11/understanding-laye
 2. 在新会话继续报 bug，例如“翻页后只导出了第二页”。Agent 回读目标，修复后更新当前行为，在同一份文件里追加原因、变更和证据。
 3. 隔几天直接问“订单导出现在怎么跑？当时为什么改了跨页逻辑？”也可以用 `$understanding-layer 订单导出现在怎么跑？` 显式调用。
 
-在 `.understanding/features/` 可直接打开记录。首页写当前行为，历史按最近变更在前展示。实测成功、验证失败、代码推断和未验证分别标明。链接到的场景和版本决定一条证据能说明什么。
+在 `.understanding/features/` 可直接打开记录。首页写当前行为和未决风险，变更按时间倒序展示。`run` 保存实测成功和验证失败的依据，记录另行标记外部转述、代码推断和未验证的场景。
 
 ## 聊天和记录用什么语言
 
@@ -40,8 +40,10 @@ Codex 用开发者的语言回复，功能记录沿用项目文档的语言。�
 
 ## 开发与验证
 
+直接运行测试用 `python -m unittest discover -s tests -v`。下面的命令同时保存证据，从返回的 `status` 可判断测试结果。
+
 ```shell
-python -m unittest discover -s tests -v
+python skills/understanding-layer/scripts/feature_record.py --root . run --scenario "完整测试套件" --cmd "python -m unittest discover -s tests -v" --files tests/test_delivery.py
 ```
 
 测试在临时项目安装 Skill，执行三轮订单导出代码并捕获真实输出，从新进程查找功能、核对历史，还覆盖幂等重试和并发版本冲突。产品设计及早期交互原型见 [设计文档](docs/design.md)。Skill 的写入字段和冲突恢复见 [记录协议](skills/understanding-layer/references/record.md)。

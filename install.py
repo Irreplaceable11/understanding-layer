@@ -10,7 +10,7 @@ import tempfile
 NAME = "understanding-layer"
 SOURCE = Path(__file__).resolve().parent / "skills" / NAME
 FILES = ("SKILL.md", "scripts/feature_record.py", "scripts/records.py", "scripts/runs.py",
-         "assets/feature.md", "assets/language.json", "references/record.md")
+         "assets/feature.md", "assets/language.json", "references/record.md", "references/summary.md")
 START = "<!-- understanding-layer:begin -->"
 END = "<!-- understanding-layer:end -->"
 RULE = ("Use understanding-layer to find a feature's history before changing it. When behavior, "
