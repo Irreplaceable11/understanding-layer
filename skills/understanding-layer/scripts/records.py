@@ -19,8 +19,14 @@ ID_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "feature.md"
 STATES = ("observed", "failed", "reported", "inferred", "unverified")
 EXTRA_LABELS = {
-    "zh": {"reported": "转述 · 脚本未执行"},
-    "en": {"reported": "Reported · not executed by the script"},
+    "zh": {"reported": "转述 · 脚本未执行", "behavior": "行为变化", "scenario": "场景",
+           "before": "之前", "after": "现在", "evidence_status": "证据状态", "unlinked": "未关联",
+           "assumptions": "假设与风险", "risks": "未决风险", "open": "未决",
+           "accepted": "已接受", "needs_fix": "需修复"},
+    "en": {"reported": "Reported · not executed by the script", "behavior": "Behavior changes",
+           "scenario": "Scenario", "before": "Before", "after": "After", "evidence_status": "Evidence status",
+           "unlinked": "Unlinked", "assumptions": "Assumptions and risks", "risks": "Outstanding risks",
+           "open": "Open", "accepted": "Accepted", "needs_fix": "Needs fix"},
 }
 LEGACY_LABELS = {
     "goal": "验收目标", "current": "现在怎么跑", "history": "变更历史",
@@ -126,9 +132,27 @@ def validate_evidence(item):
     return checked
 
 
+def objects(value, field):
+    if not isinstance(value, list):
+        raise ValueError(f"{field} requires an array of objects")
+    return value
+
+
+def check_assumptions(items):
+    checked = []
+    for item in objects(items, "assumptions"):
+        only_keys(item, "text risk status", "assumptions[]")
+        state = item.get("status", "open")
+        if state not in ("open", "accepted", "needs_fix"):
+            raise ValueError("Unknown assumption status")
+        checked.append({"text": plain(item.get("text"), "text", single_line=True),
+                        "risk": plain(item.get("risk"), "risk"), "status": state})
+    return checked
+
+
 def validate_change(data):
     only_keys(data, "feature_id change_id expected_version language name goal current summary reason "
-              "aliases issues evidence details date revision files", "record")
+              "aliases issues evidence details date revision files behavior assumptions", "record")
     clean = {k: identifier(data.get(k), k) for k in ("feature_id", "change_id")}
     version = data.get("expected_version")
     if not isinstance(version, str) or not re.fullmatch(r"new|[0-9a-f]{64}", version):
@@ -148,6 +172,19 @@ def validate_change(data):
     if not isinstance(data.get("evidence"), list) or not data["evidence"]:
         raise ValueError("Include evidence or an unverified result for at least one scenario")
     clean["evidence"] = [validate_evidence(item) for item in data["evidence"]]
+    if "behavior" in data:
+        scenarios = {item["scenario"] for item in clean["evidence"]}
+        clean["behavior"] = []
+        for item in objects(data["behavior"], "behavior"):
+            only_keys(item, "scenario before after evidence", "behavior[]")
+            row = {k: plain(item.get(k), k, single_line=(k == "scenario")) for k in ("scenario", "before", "after")}
+            if "evidence" in item:
+                row["evidence"] = plain(item["evidence"], "evidence", single_line=True)
+                if row["evidence"] not in scenarios:
+                    raise ValueError("behavior.evidence must match a scenario in this change's evidence")
+            clean["behavior"].append(row)
+    if "assumptions" in data:
+        clean["assumptions"] = check_assumptions(data["assumptions"])
     if "date" in data:
         day = plain(data["date"], "date")
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
@@ -168,13 +205,15 @@ def metadata(line, feature_id):
     if not line.startswith(prefix) or not line.endswith(" -->"):
         raise ValueError(f"Unrecognized record header for {feature_id}")
     meta = json.loads(line[len(prefix):-4])
-    only_keys(meta, "id name aliases issues" if legacy else "id name aliases issues language", "record header")
+    only_keys(meta, "id name aliases issues" if legacy else "id name aliases issues language assumptions", "record header")
     meta["language"] = None if legacy else plain(meta.get("language"), "language", single_line=True)
     if meta.get("id") != feature_id:
         raise ValueError(f"Record ID does not match filename: {feature_id}")
     plain(meta.get("name"), "name", single_line=True)
     for key in ("aliases", "issues"):
         labels(meta.get(key), key)
+    if "assumptions" in meta:
+        meta["assumptions"] = check_assumptions(meta["assumptions"])
     return meta
 
 
@@ -212,6 +251,27 @@ def evidence_lines(item, terms):
     return lines
 
 
+def table_row(cells):
+    cells = [cell.replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>") for cell in cells]
+    return "| " + " | ".join(cells) + " |"
+
+
+def behavior_table(change, terms):
+    lines = [f"**{terms['behavior']}**", "",
+             table_row(terms[k] for k in ("scenario", "before", "after", "evidence_status")),
+             "| --- | --- | --- | --- |"]
+    for row in change["behavior"]:
+        states = dict.fromkeys(terms[e["status"]] for e in change["evidence"] if e["scenario"] == row.get("evidence"))
+        lines.append(table_row([row["scenario"], row["before"], row["after"],
+                                " / ".join(states) or terms["unlinked"]]))
+    return lines + [""]
+
+
+def risk_line(item, terms):
+    risk = item["risk"].replace("\n", "\n  ")
+    return f"- **[{terms[item['status']]}]** {item['text']} — {risk}"
+
+
 def render(change, previous, old_text, language, terms, fact_hash):
     defaults = EXTRA_LABELS["zh" if language.lower().split("-")[0] == "zh" else "en"]
     terms = {**defaults, **terms}
@@ -225,6 +285,14 @@ def render(change, previous, old_text, language, terms, fact_hash):
         meta[key] = list(dict.fromkeys(previous.get(key, []) + change[key]))
     if previous.get("name") and previous["name"] != name and previous["name"] not in meta["aliases"]:
         meta["aliases"].append(previous["name"])
+    latest = {item["text"]: item for item in previous.get("assumptions", [])}
+    latest.update((item["text"], item) for item in change.get("assumptions", []))
+    if latest:
+        meta["assumptions"] = list(latest.values())
+    current = change["current"]
+    outstanding = [risk_line(item, terms) for item in latest.values() if item["status"] in ("open", "needs_fix")]
+    if outstanding:
+        current += f"\n\n## {terms['risks']}\n\n" + "\n".join(outstanding)
     safe_meta = json.dumps(meta, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     cid = change["change_id"]
     entry = [f'<a id="change-{cid}"></a>', f"{PREFIX}change {cid} {fact_hash} -->",
@@ -234,7 +302,14 @@ def render(change, previous, old_text, language, terms, fact_hash):
         entry.extend([f"**{terms['change_revision']}** {change['revision']}", ""])
     if goal != previous_goal:
         entry.extend([f"**{terms['previous_goal']}**", "", goal, ""])
-    entry.extend([f"**{terms['change_behavior']}**", "", change["current"], "", f"**{terms['evidence']}**", ""])
+    entry.extend([f"**{terms['change_behavior']}**", "", change["current"], ""])
+    if change.get("behavior"):
+        entry.extend(behavior_table(change, terms))
+    if change.get("assumptions"):
+        entry.extend([f"**{terms['assumptions']}**", ""])
+        entry.extend(risk_line(item, terms) for item in change["assumptions"])
+        entry.append("")
+    entry.extend([f"**{terms['evidence']}**", ""])
     for item in change["evidence"]:
         entry.extend(evidence_lines(item, terms))
     if "details" in change:
@@ -243,7 +318,7 @@ def render(change, previous, old_text, language, terms, fact_hash):
         entry.extend(["", history])
     template = Template(TEMPLATE.read_text(encoding="utf-8"))
     result = template.substitute(metadata=HEAD + safe_meta + " -->", name=name, goal=goal,
-                                 current=change["current"], history="\n".join(entry).rstrip(),
+                                 current=current, history="\n".join(entry).rstrip(),
                                  goal_label=terms["goal"], current_label=terms["current"],
                                  history_label=terms["history"])
     read_sections(result)

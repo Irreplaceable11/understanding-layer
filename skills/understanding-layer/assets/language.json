@@ -16,6 +16,18 @@
       "output": "Output excerpt",
       "observed": "Verified",
       "failed": "Verification failed",
+      "reported": "Reported · not executed by the script",
+      "behavior": "Behavior changes",
+      "scenario": "Scenario",
+      "before": "Before",
+      "after": "After",
+      "evidence_status": "Evidence status",
+      "unlinked": "Unlinked",
+      "assumptions": "Assumptions and risks",
+      "risks": "Outstanding risks",
+      "open": "Open",
+      "accepted": "Accepted",
+      "needs_fix": "Needs fix",
       "inferred": "Inferred from code",
       "unverified": "Unverified"
     }
