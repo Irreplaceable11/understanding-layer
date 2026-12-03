@@ -13,8 +13,8 @@ import tempfile
 import unicodedata
 
 sys.dont_write_bytecode = True
-from records import (LEGACY_LABELS, PREFIX, digest, file_name, fingerprint, metadata, render,
-                     validate_change, validate_languages, validate_ref)
+from records import (EXTRA_LABELS, LEGACY_LABELS, PREFIX, digest, file_name, fingerprint, metadata,
+                     render, validate_change, validate_languages, validate_ref)
 from runs import capture, evidence_from_run
 
 
@@ -238,15 +238,27 @@ def project_languages(root):
     return None
 
 
-def initialize_languages(root, data):
+def builtin_glossary(language):
+    if language == "zh":
+        return {"default": "zh", "languages": {"zh": {**LEGACY_LABELS, **EXTRA_LABELS["zh"]}}}
+    if language == "en":
+        template = Path(__file__).resolve().parents[1] / "assets/language.json"
+        return json.loads(template.read_text(encoding="utf-8"))
+    raise ValueError(f"Use language --init to supply project terms for {language}")
+
+
+def initialize_languages(root, data, *, update=False):
     config = validate_languages(data)
     with feature_lock(root, ".language"):
         saved = project_languages(root)
-        if saved is None:
-            path = contained(root, root / ".understanding/language.json")
-            atomic_save(path, (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        elif saved != config:
-            raise Conflict("The project already has a glossary. Run language and use the saved terms.")
+        if saved is not None:
+            if saved == config:
+                return saved
+            if not update:
+                raise Conflict("The project already has a glossary. Run language and use the saved terms.")
+            config["languages"] = {**saved["languages"], **config["languages"]}
+        path = contained(root, root / ".understanding/language.json")
+        atomic_save(path, (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return config
 
 
@@ -288,8 +300,10 @@ def record(root, data):
                 change["evidence"][index] = evidence_from_run(item, receipt, change["revision"])
             elif "ref" in item:
                 validate_ref(item["ref"], root)
-        # Older callers write Chinese records without initializing a project glossary.
-        config = project_languages(root) or {"default": "zh", "languages": {}}
+        config = project_languages(root)
+        first_glossary = config is None
+        if first_glossary:
+            config = builtin_glossary(previous.get("language") or change.get("language", "zh"))
         language = previous.get("language", config["default"])
         if language is None:  # v1 fixed its headings but never stored the prose language.
             language = change.get("language", "zh")
@@ -298,13 +312,35 @@ def record(root, data):
         terms = config["languages"].get(language)
         if terms is None:
             if language != "zh":
-                raise ValueError(f"Restore the glossary for {language} in .understanding/language.json")
+                raise ValueError(f"Supply the missing terms for {language} with language --init FILE --update")
             terms = LEGACY_LABELS
         new_bytes = render(change, previous, text, language, terms, fact_hash, hashes).encode("utf-8")
+        if first_glossary:
+            tracks_glossary = ".understanding/language.json" in change.get("files", ())
+            if tracks_glossary and any("run" in item for item in change["evidence"]):
+                raise ValueError("The first write creates the tracked glossary. Use language --init, then repeat run.")
+            initialize_languages(root, config)
+            if tracks_glossary:
+                change["revision"] = compute_revision(root, change["files"], file_hashes=hashes)
+                new_bytes = render(change, previous, text, language, terms, fact_hash, hashes).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)
         return {**response, "status": "created" if existing is None else "updated",
                 "version": digest(new_bytes), **(unlisted_changes(root, change.get("files")) or {})}
+
+
+def record_example():
+    return {
+        "feature_id": "order-export", "change_id": "export-all-pages", "expected_version": "new",
+        "language": "en", "name": "Order export", "goal": "Export all matching orders.",
+        "summary": "Include every page in the export", "reason": "Orders on later pages were missing.",
+        "current": "The export includes matching orders from every page.", "files": ["src/export.py"],
+        "evidence": [{"scenario": "Two pages", "status": "observed", "run": "000000000000"}],
+        "behavior": [{"scenario": "Two pages", "before": "Only page one was exported.",
+                      "after": "Both pages are exported.", "evidence": "Two pages"}],
+        "assumptions": [{"text": "The order list is stable during export.",
+                         "risk": "Concurrent inserts can shift page boundaries."}],
+    }
 
 
 def main():
@@ -321,8 +357,11 @@ def main():
     runner.add_argument("--timeout", type=float, default=300, metavar="SECONDS")
     glossary = commands.add_parser("language", help="Read the project's saved language and terms")
     glossary.add_argument("--init", metavar="FILE", help="Initialize from UTF-8 JSON (use - for stdin)")
+    glossary.add_argument("--update", action="store_true", help="Allow --init to merge and override saved terms")
     writer = commands.add_parser("record", help="Read a change from UTF-8 JSON or stdin")
-    writer.add_argument("--input", metavar="FILE")
+    source_args = writer.add_mutually_exclusive_group()
+    source_args.add_argument("--input", metavar="FILE")
+    source_args.add_argument("--example", action="store_true", help="Print a new-feature JSON example")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -334,13 +373,20 @@ def main():
         elif args.command == "run":
             result = run_check(root, args)
         elif args.command == "language" and args.init is None:
+            if args.update:
+                raise ValueError("--update requires --init FILE")
             result = project_languages(root)
+        elif args.command == "record" and args.example:
+            result = record_example()
         else:
             source = args.init if args.command == "language" else args.input
             raw = sys.stdin.buffer.read() if source in (None, "-") else Path(source).read_bytes()
             data = json.loads(raw.decode("utf-8-sig"))
-            result = initialize_languages(root, data) if args.command == "language" else record(root, data)
-        print(json.dumps(result, ensure_ascii=False))
+            if args.command == "language":
+                result = initialize_languages(root, data, update=args.update)
+            else:
+                result = record(root, data)
+        print(json.dumps(result, ensure_ascii=False, indent=2 if args.command == "record" and args.example else None))
         return 0
     except (OSError, ValueError) as error:
         print(str(error), file=sys.stderr)

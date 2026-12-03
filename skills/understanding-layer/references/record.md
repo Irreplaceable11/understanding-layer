@@ -8,13 +8,13 @@ Run the installed `scripts/feature_record.py` with Python 3.9+. Pass the target 
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . language
 ```
 
-This read-only command returns the project glossary or JSON `null`. Before the first write, start with [assets/language.json](../assets/language.json). For English, use that file directly. For another language, copy it to a temporary file, replace both occurrences of the `en` language tag with the chosen tag (for example `fr-CA`), and translate the label values into the team's terminology. Keep the keys intact. Older glossaries remain valid. They can add the new labels whenever needed. Missing new labels use Chinese for zh language tags and English otherwise.
+This read-only command returns the project glossary or JSON `null`. A first `record` with `language` set to `zh` or `en` saves the built-in terms and sets the project default. Omitting the language selects Chinese in a new project. For another language, copy [assets/language.json](../assets/language.json), change the default and language tag (for example `fr-CA`), and translate the label values. Older glossaries remain valid. Missing optional labels use Chinese for zh language tags and English otherwise.
 
 ```shell
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . language --init glossary.json
 ```
 
-Pass `--init -` to supply JSON on stdin. This saves `.understanding/language.json` in the target project. Identical initialization is repeatable. If another session chose different terms first, read the saved glossary and use its language for the draft. Commit the glossary alongside the records.
+Pass `--init -` to supply JSON on stdin. This saves `.understanding/language.json` in the target project. Identical initialization is repeatable. If another session chose different terms first, read the saved glossary and use its language for the draft. To deliberately add a language or override a glossary, pass `--init glossary.json --update`. The supplied default and complete glossaries for the supplied language tags take effect, and other languages stay available. Commit the glossary alongside the records.
 
 Teams can edit the saved labels. The next write uses the new wording for the snapshot and the new entry. Earlier entries keep their original wording. To change the language of **new** records, add a complete glossary under `languages` and set `default` to its tag. Keep glossaries still used by older records.
 
@@ -32,7 +32,7 @@ The shell runs in the target project. Its combined stdout and stderr are capture
 
 The revision is sampled before execution. It includes the Git HEAD prefix and `+dirty` for workspace changes. An unborn HEAD is labeled `git unborn`. Supply relevant files to include a digest over sorted paths and their CRLF-normalized contents. Outside Git, `run` requires `--files`. The command and captured output redact assignments to token, secret, password and API-key names. The excerpt retains the first and last 1,000 characters of longer output and gives the omitted character count.
 
-For observed or failed evidence, pass exactly the same set of paths to `run --files` and the change's `files` array. If a listed file changes after the check, run it again before recording. A commit between the two commands is fine when the file digest still matches.
+For observed or failed evidence, pass exactly the same set of paths to `run --files` and the change's `files` array. If a listed file changes after the check, run it again before recording. A commit between the two commands is fine when the file digest still matches. If the check tracks the project glossary itself, initialize that file before running the check.
 
 In Git projects, `run` and `record` may return `unlisted_changed_files`, a sorted list of up to 20 other changed paths. A rename uses its destination. The optional sibling field `more` counts additional paths. These hints appear only in the command response. If a suggested file belongs to the feature, include it and repeat the check.
 
@@ -46,7 +46,7 @@ python .agents/skills/understanding-layer/scripts/feature_record.py --root . fin
 python .agents/skills/understanding-layer/scripts/feature_record.py --root . record --input change.json
 ```
 
-Omit `--input` to supply JSON on stdin. This example can be written to a fresh project initialized with the English glossary. Its manual observation illustrates the `reported` status.
+Omit `--input` to supply JSON on stdin. Use `record --example` for a minimal new-feature payload and replace its placeholder run ID with the ID from your check. The example below illustrates the `reported` status and can be written to a fresh project.
 
 ```json
 {
