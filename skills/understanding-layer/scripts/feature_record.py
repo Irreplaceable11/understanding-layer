@@ -105,6 +105,41 @@ def compute_revision(root, files, *, file_hashes=None):
     return revision
 
 
+def unlisted_changes(root, files):
+    """Return optional response fields for Git changes inside this project."""
+    try:
+        status = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all", "--", "."],
+                                cwd=root, capture_output=True)
+    except FileNotFoundError:
+        return None
+    if status.returncode:
+        return None
+    if not status.stdout:
+        return {}
+    # Porcelain v1 reports repository-relative paths even when --root is a subdirectory.
+    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], cwd=root, capture_output=True)
+    if prefix.returncode:
+        return None
+    base = prefix.stdout.rstrip(b"\r\n")
+    listed = {file_name(name) for name in files or ()}
+    changed = set()
+    entries = iter(status.stdout.split(b"\0"))
+    for entry in entries:
+        if not entry:
+            continue
+        if b"R" in entry[:2] or b"C" in entry[:2]:
+            next(entries)  # The destination comes first, followed by the original path.
+        path = entry[3:]
+        if path.startswith(base):
+            name = os.fsdecode(path[len(base):])
+            if not name.startswith(".understanding/") and name not in listed:
+                changed.add(name)
+    hints = {"unlisted_changed_files": sorted(changed)[:20]} if changed else {}
+    if len(changed) > 20:
+        hints["more"] = len(changed) - 20
+    return hints
+
+
 def find(root, query, file=None):
     directory = contained(root, root / ".understanding/features")
     query = normalized(query)
@@ -192,7 +227,8 @@ def run_check(root, args):
     atomic_save(path, (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return {"run_id": run_id, "exit_code": receipt["exit_code"],
             "status": "observed" if receipt["exit_code"] == 0 else "failed",
-            "output": receipt["output"], "revision": revision}
+            "output": receipt["output"], "revision": revision,
+            **(unlisted_changes(root, args.files) or {})}
 
 
 def project_languages(root):
@@ -236,7 +272,8 @@ def record(root, data):
             if saved:
                 if saved[1] != fact_hash:
                     raise Conflict("This change_id already has different facts. Read the existing entry.")
-                return {**response, "status": "unchanged", "version": version}
+                return {**response, "status": "unchanged", "version": version,
+                        **(unlisted_changes(root, change.get("files")) or {})}
         if change["expected_version"] != version:
             raise Conflict("The record changed. Run find again and merge the latest state before retrying.")
         hashes = previous.get("files", {}).copy()
@@ -267,7 +304,7 @@ def record(root, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)
         return {**response, "status": "created" if existing is None else "updated",
-                "version": digest(new_bytes)}
+                "version": digest(new_bytes), **(unlisted_changes(root, change.get("files")) or {})}
 
 
 def main():

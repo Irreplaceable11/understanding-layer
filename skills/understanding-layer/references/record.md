@@ -34,6 +34,8 @@ The revision is sampled before execution. It includes the Git HEAD prefix and `+
 
 For observed or failed evidence, pass exactly the same set of paths to `run --files` and the change's `files` array. If a listed file changes after the check, run it again before recording. A commit between the two commands is fine when the file digest still matches.
 
+In Git projects, `run` and `record` may return `unlisted_changed_files`, a sorted list of up to 20 other changed paths. A rename uses its destination. The optional sibling field `more` counts additional paths. These hints appear only in the command response. If a suggested file belongs to the feature, include it and repeat the check.
+
 The ignored local directory `.understanding/.runs/` stores the timestamp, duration, command, revision, exit code, excerpt and SHA-256 digest for each run. The run ID is the first 12 hex digits of its digest. The agent can write to this directory. This mechanism guards against accidental misreporting. Someone who controls the workspace can deliberately fabricate a receipt.
 
 ## Find and write

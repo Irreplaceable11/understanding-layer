@@ -27,5 +27,6 @@ Save one meaningful entry when user-visible behavior, acceptance criteria or an 
 
 - Update the full current behavior, retaining relevant boundaries. Explain what changed and why. For backfilled history, identify the source and acknowledge an unknown reason.
 - Execute the project's check with `run --scenario … --cmd … --files …` and keep its run ID. Report external CI and manual observations as `reported`. A mocked delivery establishes that the mock received a call.
+- If `unlisted_changed_files` includes files belonging to this feature, add them to `files` and repeat `run` before `record`.
 - Send the affected project-relative `files` with `record` so the script computes the revision. Include `behavior` for changed scenarios and `assumptions` for implicit decisions that carry risk. Follow the [record protocol](references/record.md) for evidence fields, writes and conflicts.
 - Before writing the completion reply, read the [handoff guide](references/summary.md). Use the returned path and change anchor. When the chat can link only to a file, name the change alongside the link.
