@@ -61,7 +61,7 @@ def file_content(root, name):
     path = contained(root, root / file_name(name))
     try:
         return path.read_bytes().replace(b"\r\n", b"\n")
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
 
 
@@ -83,45 +83,53 @@ def git_revision(root):
     return "git " + revision + ("+dirty" if status.stdout else "")
 
 
-def revision_snapshot(root, files):
+def compute_revision(root, files, *, file_hashes=None):
+    """Optionally retain per-file hashes from the same read for stale detection."""
     revision = git_revision(root)
-    hashes = {}
     if files:
         combined = hashlib.sha256()
         for name in sorted({file_name(v) for v in files}):
             content = file_content(root, name)
             combined.update(name.encode("utf-8") + b"\0")
             if content is None:
-                hashes[name] = "deleted"
                 combined.update(b"deleted\0")
             else:
-                hashes[name] = digest(content)
                 combined.update(str(len(content)).encode("ascii") + b"\0")
                 combined.update(content)
+            if file_hashes is not None:
+                file_hashes[name] = "deleted" if content is None else digest(content)
         suffix = "files sha256:" + combined.hexdigest()[:12]
         revision = f"{revision} {suffix}" if revision else suffix
     if revision is None:
         raise ValueError("Outside a Git working tree, supply --files to identify the tested revision")
-    return revision, hashes
+    return revision
 
 
-def compute_revision(root, files):
-    return revision_snapshot(root, files)[0]
-
-
-def find(root, query):
+def find(root, query, file=None):
     directory = contained(root, root / ".understanding/features")
     query = normalized(query)
+    file = file_name(file) if file is not None else None
     hits = []
     for path in directory.glob("*.md"):
         data = contained(root, path).read_bytes()
         header = data.decode("utf-8-sig").split("\n", 1)[0].rstrip("\r")
         meta = metadata(header, path.stem)
+        tracked = meta.get("files", {})
+        if file is not None and file not in tracked:
+            continue
         keys = [meta["id"], meta["name"], *meta["aliases"], *meta["issues"]]
         keys = [normalized(key) for key in keys]
         if not query or any(query in key for key in keys):
+            stale = []
+            for name, saved in tracked.items():
+                if contained(root, root / name).is_dir():
+                    stale.append(name)
+                    continue
+                content = file_content(root, name)
+                if saved != ("deleted" if content is None else digest(content)):
+                    stale.append(name)
             hits.append((query not in keys, meta["id"], {
-                **meta, "path": path.relative_to(root).as_posix(), "version": digest(data)}))
+                **meta, "stale": sorted(stale), "path": path.relative_to(root).as_posix(), "version": digest(data)}))
     return [row[2] for row in sorted(hits)]
 
 
@@ -251,9 +259,10 @@ def record(root, data):
             if language != "zh":
                 raise ValueError(f"Restore the glossary for {language} in .understanding/language.json")
             terms = LEGACY_LABELS
+        hashes = previous.get("files", {}).copy()
         if change.get("files"):
-            change["revision"] = compute_revision(root, change["files"])
-        new_bytes = render(change, previous, text, language, terms, fact_hash).encode("utf-8")
+            change["revision"] = compute_revision(root, change["files"], file_hashes=hashes)
+        new_bytes = render(change, previous, text, language, terms, fact_hash, hashes).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)
         return {**response, "status": "created" if existing is None else "updated",
@@ -264,7 +273,9 @@ def main():
     parser = argparse.ArgumentParser(description="Find feature history and record verified changes")
     parser.add_argument("--root", help="Target project root (otherwise discovered from the working directory)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("find", help="Search by name, alias or issue ID").add_argument("query", nargs="?", default="")
+    lookup = commands.add_parser("find", help="Search by name, alias, issue ID or tracked file")
+    lookup.add_argument("query", nargs="?", default="")
+    lookup.add_argument("--file", help="Restrict matches to a tracked project-relative path")
     runner = commands.add_parser("run", help="Execute a shell check and save its evidence")
     runner.add_argument("--scenario", required=True)
     runner.add_argument("--cmd", required=True)
@@ -281,7 +292,7 @@ def main():
     try:
         root = project_root(args.root)
         if args.command == "find":
-            result = find(root, args.query)
+            result = find(root, args.query, args.file)
         elif args.command == "run":
             result = run_check(root, args)
         elif args.command == "language" and args.init is None:

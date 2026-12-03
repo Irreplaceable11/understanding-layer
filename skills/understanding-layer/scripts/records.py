@@ -205,7 +205,8 @@ def metadata(line, feature_id):
     if not line.startswith(prefix) or not line.endswith(" -->"):
         raise ValueError(f"Unrecognized record header for {feature_id}")
     meta = json.loads(line[len(prefix):-4])
-    only_keys(meta, "id name aliases issues" if legacy else "id name aliases issues language assumptions", "record header")
+    fields = "id name aliases issues"
+    only_keys(meta, fields if legacy else fields + " language files assumptions", "record header")
     meta["language"] = None if legacy else plain(meta.get("language"), "language", single_line=True)
     if meta.get("id") != feature_id:
         raise ValueError(f"Record ID does not match filename: {feature_id}")
@@ -214,6 +215,13 @@ def metadata(line, feature_id):
         labels(meta.get(key), key)
     if "assumptions" in meta:
         meta["assumptions"] = check_assumptions(meta["assumptions"])
+    if "files" in meta:
+        if not isinstance(meta["files"], dict):
+            raise ValueError("Expected a mapping of tracked files to hashes in the record header")
+        for name, checksum in meta["files"].items():
+            if (file_name(name) != name or not isinstance(checksum, str)
+                    or not re.fullmatch(r"deleted|[a-f0-9]{64}", checksum)):
+                raise ValueError(f"Invalid tracked file or hash in the record header: {name}")
     return meta
 
 
@@ -272,7 +280,7 @@ def risk_line(item, terms):
     return f"- **[{terms[item['status']]}]** {item['text']} — {risk}"
 
 
-def render(change, previous, old_text, language, terms, fact_hash):
+def render(change, previous, old_text, language, terms, fact_hash, file_hashes):
     defaults = EXTRA_LABELS["zh" if language.lower().split("-")[0] == "zh" else "en"]
     terms = {**defaults, **terms}
     previous_goal, history = read_sections(old_text) if old_text else ("", "")
@@ -281,6 +289,8 @@ def render(change, previous, old_text, language, terms, fact_hash):
     if not name or not goal:
         raise ValueError("A new record requires name and goal")
     meta = {"id": change["feature_id"], "name": name, "language": language}
+    if file_hashes:
+        meta["files"] = file_hashes
     for key in ("aliases", "issues"):
         meta[key] = list(dict.fromkeys(previous.get(key, []) + change[key]))
     if previous.get("name") and previous["name"] != name and previous["name"] not in meta["aliases"]:
