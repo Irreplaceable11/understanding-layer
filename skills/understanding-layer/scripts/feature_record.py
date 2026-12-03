@@ -217,11 +217,6 @@ def initialize_languages(root, data):
 def record(root, data):
     change = validate_change(data)
     fact_hash = fingerprint(change)
-    for index, item in enumerate(change["evidence"]):
-        if "run" in item:
-            path = contained(root, root / ".understanding/.runs" / (item["run"] + ".json"))
-            receipt = json.loads(path.read_text(encoding="utf-8"))
-            change["evidence"][index] = evidence_from_run(item, receipt)
     feature_id = change["feature_id"]
     cid = change["change_id"]
     path = contained(root, root / ".understanding/features" / (feature_id + ".md"))
@@ -244,8 +239,17 @@ def record(root, data):
                 return {**response, "status": "unchanged", "version": version}
         if change["expected_version"] != version:
             raise Conflict("The record changed. Run find again and merge the latest state before retrying.")
-        for item in change["evidence"]:
-            if "ref" in item:
+        hashes = previous.get("files", {}).copy()
+        if change.get("files"):
+            change["revision"] = compute_revision(root, change["files"], file_hashes=hashes)
+        for index, item in enumerate(change["evidence"]):
+            if "run" in item:
+                if not change.get("files"):
+                    raise ValueError("实测或失败证据需要同时提供 files")
+                receipt_path = contained(root, root / ".understanding/.runs" / (item["run"] + ".json"))
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                change["evidence"][index] = evidence_from_run(item, receipt, change["revision"])
+            elif "ref" in item:
                 validate_ref(item["ref"], root)
         # Older callers write Chinese records without initializing a project glossary.
         config = project_languages(root) or {"default": "zh", "languages": {}}
@@ -259,9 +263,6 @@ def record(root, data):
             if language != "zh":
                 raise ValueError(f"Restore the glossary for {language} in .understanding/language.json")
             terms = LEGACY_LABELS
-        hashes = previous.get("files", {}).copy()
-        if change.get("files"):
-            change["revision"] = compute_revision(root, change["files"], file_hashes=hashes)
         new_bytes = render(change, previous, text, language, terms, fact_hash, hashes).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, new_bytes)

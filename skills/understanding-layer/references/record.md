@@ -32,6 +32,8 @@ The shell runs in the target project. Its combined stdout and stderr are capture
 
 The revision is sampled before execution. It includes the Git HEAD prefix and `+dirty` for workspace changes. An unborn HEAD is labeled `git unborn`. Supply relevant files to include a digest over sorted paths and their CRLF-normalized contents. Outside Git, `run` requires `--files`. The command and captured output redact assignments to token, secret, password and API-key names. The excerpt retains the first and last 1,000 characters of longer output and gives the omitted character count.
 
+For observed or failed evidence, pass exactly the same set of paths to `run --files` and the change's `files` array. If a listed file changes after the check, run it again before recording. A commit between the two commands is fine when the file digest still matches.
+
 The ignored local directory `.understanding/.runs/` stores the timestamp, duration, command, revision, exit code, excerpt and SHA-256 digest for each run. The run ID is the first 12 hex digits of its digest. The agent can write to this directory. This mechanism guards against accidental misreporting. Someone who controls the workspace can deliberately fabricate a receipt.
 
 ## Find and write

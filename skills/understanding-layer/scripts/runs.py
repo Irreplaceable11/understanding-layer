@@ -68,7 +68,7 @@ def capture(root, scenario, cmd, timeout, revision):
     return {**facts, "digest": run_digest(facts)}
 
 
-def evidence_from_run(item, receipt):
+def evidence_from_run(item, receipt, revision):
     if not isinstance(receipt, dict):
         raise ValueError("Invalid run receipt")
     facts = {key: value for key, value in receipt.items() if key != "digest"}
@@ -84,4 +84,9 @@ def evidence_from_run(item, receipt):
     status = "observed" if facts["exit_code"] == 0 else "failed"
     if item["status"] != status:
         raise ValueError("Evidence status differs from the run exit code")
+    tested = re.search(r"(?:^| )(files sha256:[0-9a-f]{12})\Z", facts["revision"])
+    if not tested:
+        raise ValueError("run 时需要用与 record 相同的 --files")
+    if not revision.endswith(tested[1]):
+        raise ValueError("run 之后文件又变了，或 run 与 record 使用的 files 不同，请重新执行 run")
     return {**item, "method": facts["cmd"], "revision": facts["revision"], "output": facts["output"]}

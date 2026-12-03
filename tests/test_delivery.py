@@ -189,7 +189,7 @@ class DeliveryTests(unittest.TestCase):
         run = self.run_probe("跨页", probe.name)
         self.assertEqual((run["status"], run["exit_code"]), ("failed", 7))
         failed = {**evidence, "run": run["run_id"], "status": "failed", "result": "缺少第二页订单。"}
-        receipt = self.write({**self.initial, "evidence": [failed]})
+        receipt = self.write({**self.initial, "files": [probe.name], "evidence": [failed]})
         doc = (self.project / receipt["path"]).read_text(encoding="utf-8")
         self.assertIn("验证失败", doc)
         self.assertIn("FAIL expected 3, got 2", doc)
@@ -230,7 +230,7 @@ class DeliveryTests(unittest.TestCase):
         evidence = {"status": "observed", "scenario": "Export", "result": "Deux commandes.", "run": run["run_id"]}
         data = {**self.initial, "language": "fr-CA", "name": "Commandes", "goal": "Exporter les commandes.",
                 "current": "Deux commandes.", "summary": "Ajout de l’export", "reason": "Demande du client.",
-                "aliases": [], "evidence": [evidence]}
+                "aliases": [], "files": ["export.py"], "evidence": [evidence]}
         created = self.write(data)
         self.write({**data, "language": "en"}, code=3)
         path = self.project / created["path"]
@@ -360,27 +360,30 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual((run["status"], run["exit_code"]), ("failed", 124))
         self.assertIn("超时", run["output"])
         self.assertIn("started", run["output"])
-        self.assertEqual(self.write({**self.initial, "evidence": [
+        self.assertEqual(self.write({**self.initial, "files": ["slow.py"], "evidence": [
             {"scenario": "timeout", "status": "failed", "run": run["run_id"]}]})["status"], "created")
 
     def test_record_requires_matching_untampered_run(self):
         (self.project / "check.py").write_text("print('OK')")
         run = self.run_probe("check", "check.py")
         evidence = {"scenario": "check", "status": "observed", "run": run["run_id"]}
+        data = {**self.initial, "files": ["check.py"], "evidence": [evidence]}
         for fields in ({"method": "made up"}, {"output": "made up"}, {"revision": "manual"}, {"ref": "AGENTS.md"},
                        {"status": "failed"}, {"scenario": "other"}, {"run": "000000000000"}):
             with self.subTest(fields=fields):
-                self.write({**self.initial, "evidence": [{**evidence, **fields}]}, code=2)
+                self.write({**data, "evidence": [{**evidence, **fields}]}, code=2)
         self.write({**self.initial, "evidence": [{"status": "observed", "scenario": "check", "result": "OK",
                                                   "method": "manual", "revision": "v1", "output": "OK"}]}, code=2)
         self.write({**self.initial, "evidence": [{"status": "reported", "scenario": "manual", "result": "OK"}]}, code=2)
         path = self.project / ".understanding/.runs" / (run["run_id"] + ".json")
         original = json.loads(path.read_text(encoding="utf8"))
         self.assertEqual(self.read(""), [])
-        self.write({**self.initial, "evidence": [evidence]})
+        created = self.write(data)
         for fields in ({"digest": "0" * 64}, {"output": "replaced"}):
             path.write_text(json.dumps({**original, **fields}), encoding="utf8")
-            self.assertIn("digest", self.write({**self.initial, "evidence": [evidence]}, code=2))
+            self.assertIn("digest", self.write({**data, "change_id": "next",
+                                                "expected_version": created["version"]}, code=2))
+            self.assertEqual(self.write(data)["status"], "unchanged")
         self.assertEqual(len(self.read("")), 1)
 
     def test_comparisons_and_latest_risk_status(self):
