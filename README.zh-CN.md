@@ -26,13 +26,13 @@ $skill-installer 请安装 https://github.com/Irreplaceable11/understanding-laye
 2. 在新会话继续报 bug，例如“翻页后只导出了第二页”。Agent 回读目标，修复后更新当前行为，在同一份文件里追加原因、变更和证据。
 3. 隔几天直接问“订单导出现在怎么跑？当时为什么改了跨页逻辑？”也可以用 `$understanding-layer 订单导出现在怎么跑？` 显式调用。
 
-在 `.understanding/features/` 可直接打开记录。首页写当前行为和未决风险，变更按时间倒序展示。`run` 保存实测成功和验证失败的依据，记录另行标记外部转述、代码推断和未验证的场景。
+在 `.understanding/features/` 可直接打开记录。首页写当前行为和未决风险，变更按时间倒序展示。`run` 和 `record` 使用同一组文件，文件改动后要重新验证。两个命令都会提示 Git 中其他有改动的路径，记录中仍区分实测、失败、转述、推断和未验证。
 
 ## 聊天和记录用什么语言
 
 Codex 用开发者的语言回复，功能记录沿用项目文档的语言。比如，开发者用韩语询问一个法语项目，聊天可以用韩语，记录里的标题、正文和验证状态则使用法语。命令、错误和测试输出保留原文。
 
-首次写入时，Codex 先看项目明确约定的文档语言，再参考已有记录和团队文档。没有线索时用当前对话的语言。它会把选定的语言和术语保存到 `.understanding/language.json`，可随记录一起提交。任何语言都可以提供自己的术语。团队可以调整译法，也可以为新记录切换默认语言。
+首次写入时，Codex 优先采用项目文档的语言，没有线索时用当前对话的语言。首条中文或英文记录会自动生成 `.understanding/language.json`，可随记录一起提交。其他语言可通过 `language --init` 提供术语，更新已有术语表时加 `--update`。
 
 已有记录继续使用建档时的语言。旧模板的标题统一为中文，首次更新时，Codex 会根据原有正文的语言调整当前标题并写入新条目。此前的历史条目保留原文和链接。
 
@@ -40,7 +40,7 @@ Codex 用开发者的语言回复，功能记录沿用项目文档的语言。�
 
 ## 开发与验证
 
-直接运行测试用 `python -m unittest discover -s tests -v`。下面的命令同时保存证据，从返回的 `status` 可判断测试结果。
+直接运行测试用 `python -m unittest discover -s tests -v`。如果这次改动的是测试文件，下面的命令会为它保存证据，从返回的 `status` 可判断测试结果。用 `record --example` 可以取得写入所需的 JSON 骨架。
 
 ```shell
 python skills/understanding-layer/scripts/feature_record.py --root . run --scenario "完整测试套件" --cmd "python -m unittest discover -s tests -v" --files tests/test_delivery.py

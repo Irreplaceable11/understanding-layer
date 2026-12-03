@@ -26,19 +26,19 @@ From this repository, `python install.py --user` installs the local copy into `~
 2. In another chat, report that only the current page was exported. Codex can recover the original goal and add the fix, reason and evidence to the same file.
 3. Later, ask “How does order export work now, and why did we change pagination?” or invoke `$understanding-layer` explicitly.
 
-Open `.understanding/features/` to see current behavior, outstanding risks and changes, newest first. The `run` command captures successful and failed checks. Records label external reports, code inference and unverified scenarios separately. See the [history of this feature](.understanding/features/feature-history.md) for an example in Chinese.
+Open `.understanding/features/` to see current behavior, outstanding risks and changes, newest first. Use the same files for `run` and `record`, and repeat the check if any of them change. Both commands flag other changed Git paths for review. Records label external reports, code inference and unverified scenarios separately. See the [history of this feature](.understanding/features/feature-history.md) for an example in Chinese.
 
 ## Chat and record languages
 
 Codex replies in the developer's language and writes shared records in the project's documentation language. A Korean-speaking contributor to a French project can discuss a fix in Korean while the record uses French headings, prose and evidence labels. Commands, errors and output keep their original text.
 
-On the first write, Codex looks for an explicit documentation language, then existing records and team documentation. When the project gives no guidance, it uses the conversation language. It saves the chosen language and terms in `.understanding/language.json`. Commit this file with the records. Any language can supply its own terms. Teams can edit the wording or change the default for new records.
+On the first write, Codex follows the project's documentation language or uses the conversation language when the project gives no guidance. The first Chinese or English record automatically saves its glossary in `.understanding/language.json`. Commit this file with the records. Use `language --init` to supply another language and add `--update` to customize an existing glossary.
 
 Existing records keep their language. On the next update to a record made with the original Chinese template, Codex uses the language of its prose for the current headings and the new entry. Earlier entries keep their original wording and links.
 
 ## Development
 
-Run the suite directly with `python -m unittest discover -s tests -v`. To save its evidence, use the wrapper and check the returned status.
+Run the suite directly with `python -m unittest discover -s tests -v`. To save evidence for a change to the test file, use the wrapper below and check the returned status. `record --example` prints a starting payload.
 
 ```shell
 python skills/understanding-layer/scripts/feature_record.py --root . run --scenario "Full suite" --cmd "python -m unittest discover -s tests -v" --files tests/test_delivery.py
