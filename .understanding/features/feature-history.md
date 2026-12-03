@@ -1,4 +1,4 @@
-<!-- understanding-layer:v2 {"id": "feature-history", "name": "功能历史", "language": "zh", "files": {".understanding/language.json": "30c59adf9e4d0cb701f225b6c2ee670e8b4cb128a2fe2a4fedf49d9bfac854e2", "README.md": "f79924846f133b6118a9c197a98051e832bfe6024dadab1127b9d4df083b5e82", "README.zh-CN.md": "0c053c7d7497cdd5e2eadae0c598f6d2c9e304c182e09cd398e1dc5f8eb37733", "install.py": "a1e8e21cb3efcbc43edef3a8408d9afb3a43e3d1167e803704ca9025938896d8", "skills/understanding-layer/SKILL.md": "3d685d614c4cace9b51e0a07b4b788e837631741f69a25767481436828d47c6b", "skills/understanding-layer/assets/feature.md": "b2d3688ad9f837c9805ef67923055f2c5020a083efc22f9ca5d0a83785d74811", "skills/understanding-layer/assets/language.json": "2b087456f2a3de08a19848ea39f73ccb5918095f6c4785f12fd214a08db6a694", "skills/understanding-layer/references/record.md": "300ad9da9661058fa59f599bd84f5460d9e1f084d3c4ad2df086464070f738c8", "skills/understanding-layer/references/summary.md": "b86ae77225d507ac8b4c76521f3be48f8614d4ee932fb66330a43aca56681414", "skills/understanding-layer/scripts/feature_record.py": "7f8a544a9824c92ded8a3c19d38bc850fa22c03fe044321597f65f9f5afb2f6e", "skills/understanding-layer/scripts/records.py": "e9844385f3faf2fce62897f987ee0b544663933484fcc29b38e9699d0b73ed3b", "skills/understanding-layer/scripts/runs.py": "d7b6c71d2cf920f0bf1f2d7e31b4b4b7505ca63276b2265522eaf9429b272dd8", "tests/fixtures/feature-history.md": "e5af67121dde94f0edea5caf8fcdecb2aa29da3fc2a5488908272f8ecaad607c", "tests/test_delivery.py": "964acc96bec86d6bbe149c5e78e51fa1395b8f7b8a1dd469b1b8123dade87bdf"}, "aliases": ["交付摘要", "跨会话回查"], "issues": [], "assumptions": [{"text": "记录的 files 覆盖了影响该功能行为的源文件和配置。", "risk": "漏列的依赖发生变化时，回查仍可能返回空的 stale。", "status": "open"}, {"text": "提交本地运行回执的人会如实使用工具。", "risk": "能写入工作区的人可以伪造整份回执并重新计算摘要。", "status": "accepted"}]} -->
+<!-- understanding-layer:v2 {"id": "feature-history", "name": "功能历史", "language": "zh", "files": {".understanding/language.json": "30c59adf9e4d0cb701f225b6c2ee670e8b4cb128a2fe2a4fedf49d9bfac854e2", "README.md": "b7691ad0c3754dffcffed85795e81f771b937830b668493fe3b9746abeeef2c2", "README.zh-CN.md": "889605143029eb0c9781c3cd6785c92e91dc421c2f73a84d16fbcc2385c0109d", "install.py": "a1e8e21cb3efcbc43edef3a8408d9afb3a43e3d1167e803704ca9025938896d8", "skills/understanding-layer/SKILL.md": "056e8a3cf22cfcf415b908be07c7b3536d3225ec1e1b9a6c6d6473f5768ca08c", "skills/understanding-layer/assets/feature.md": "b2d3688ad9f837c9805ef67923055f2c5020a083efc22f9ca5d0a83785d74811", "skills/understanding-layer/assets/language.json": "2b087456f2a3de08a19848ea39f73ccb5918095f6c4785f12fd214a08db6a694", "skills/understanding-layer/references/record.md": "3261742d08bf17bb0a406771009b7fd1864fa388e4c467b05ecb8772f14c0522", "skills/understanding-layer/references/summary.md": "b86ae77225d507ac8b4c76521f3be48f8614d4ee932fb66330a43aca56681414", "skills/understanding-layer/scripts/feature_record.py": "9f114144feb8cbd0168880ae2f96666af3d3c5eee34f64d23fa4850ca9c023bc", "skills/understanding-layer/scripts/records.py": "e9844385f3faf2fce62897f987ee0b544663933484fcc29b38e9699d0b73ed3b", "skills/understanding-layer/scripts/runs.py": "61de49c56ab244db00eff7756c88ac254894fe571cf75cfdc813b1bb59454452", "tests/fixtures/feature-history.md": "e5af67121dde94f0edea5caf8fcdecb2aa29da3fc2a5488908272f8ecaad607c", "tests/test_delivery.py": "1b5a7bfcf4f7cf1bd34c20db9ac351aba1091ce5abd7c423c3d2ebe4ab946528"}, "aliases": ["交付摘要", "跨会话回查"], "issues": [], "assumptions": [{"text": "记录的 files 覆盖了影响该功能行为的源文件和配置。", "risk": "Git 会提示漏列的工作区改动。已提交、被忽略或位于项目外的依赖仍需开发者判断，团队接受这一范围。", "status": "accepted"}, {"text": "提交本地运行回执的人会如实使用工具。", "risk": "能写入工作区的人可以伪造整份回执并重新计算摘要。", "status": "accepted"}, {"text": "检查命令的断言覆盖了所声明的验收场景。", "risk": "即使文件摘要和退出码都匹配，断言不足仍可能漏掉行为回归。", "status": "open"}]} -->
 # 功能历史
 
 ## 验收目标
@@ -9,15 +9,75 @@
 
 ## 现在怎么跑
 
-Codex 可按项目或个人安装，按项目术语保存功能历史，用开发者的语言回复。run 在项目根目录执行检查，record 依据回执保存实测、失败或超时的证据，并区分转述、推断和未验证。当前快照汇总未决风险，历史保留行为对照；find 可以按文件查找并列出内容已变化的路径。
+Codex 可按项目或个人安装，按项目术语保存功能历史，用开发者的语言回复。find 按名称或文件查询，返回已过期的跟踪路径。run 在项目根目录执行检查，record 用同一文件集合的内容摘要核对实测、失败与超时回执，重复提交相同事实返回 unchanged。两个命令都会提示 Git 中漏列的改动路径。首次中英文记录自动保存术语表，其他语言可自定义。当前快照汇总未决风险，历史保留行为对照以及转述、推断和未验证的场景。
 
 ## 未决风险
 
-- **[未决]** 记录的 files 覆盖了影响该功能行为的源文件和配置。 — 漏列的依赖发生变化时，回查仍可能返回空的 stale。
+- **[未决]** 检查命令的断言覆盖了所声明的验收场景。 — 即使文件摘要和退出码都匹配，断言不足仍可能漏掉行为回归。
 
 ## 变更历史
 
 <!-- understanding-layer:history -->
+<a id="change-bind-run-files-and-simplify-first-write"></a>
+<!-- understanding-layer:change bind-run-files-and-simplify-first-write d938d7aa4d84d947a4f0715a8aa9e8bc016d6eeee6cb2488ddc73520d281fde8 -->
+### 2026-12-03 · 实测回执绑定文件，首次中英文记录自动建表
+
+旧版分别计算运行与记录的版本，写入时没有核对两次的文件摘要。首次写入流程还要求单独初始化术语表。
+
+**关联代码版本** git 85d3c48+dirty files sha256:95449628f728
+
+**这次变更后的行为**
+
+Codex 可按项目或个人安装，按项目术语保存功能历史，用开发者的语言回复。find 按名称或文件查询，返回已过期的跟踪路径。run 在项目根目录执行检查，record 用同一文件集合的内容摘要核对实测、失败与超时回执，重复提交相同事实返回 unchanged。两个命令都会提示 Git 中漏列的改动路径。首次中英文记录自动保存术语表，其他语言可自定义。当前快照汇总未决风险，历史保留行为对照以及转述、推断和未验证的场景。
+
+**行为变化**
+
+| 场景 | 之前 | 现在 | 证据状态 |
+| --- | --- | --- | --- |
+| 检查结束后再次修改列出的文件 | 据旧版写入逻辑，仍能用原回执创建实测记录。 | 新写入返回退出码 2，重新检查后可记录。仅改变换行风格或 Git 提交仍可通过。 | 已实测 |
+| 新项目首次写中英文记录 | 旧指南要求先建术语表。旧脚本可直接写中文，英文需要先初始化。 | 直接 record 即可创建所选语言的记录和项目术语表，省略语言时默认中文。 | 已实测 |
+| Git 工作区有漏列的改动文件 | 旧版不会提示补充文件。 | run 和 record 返回最多 20 个候选路径及超出数量，提示只出现在命令响应中。 | 已实测 |
+
+**假设与风险**
+
+- **[已接受]** 记录的 files 覆盖了影响该功能行为的源文件和配置。 — Git 会提示漏列的工作区改动。已提交、被忽略或位于项目外的依赖仍需开发者判断，团队接受这一范围。
+- **[未决]** 检查命令的断言覆盖了所声明的验收场景。 — 即使文件摘要和退出码都匹配，断言不足仍可能漏掉行为回归。
+
+**验证依据**
+
+- **已实测 · 第二轮完整测试套件** Windows 完整套件 29 项通过，包含原有 21 项和 8 项新增回归，旧格式夹具可读取并追加。
+  - run `c3f6647b9e18`
+  - **方法** python -X utf8 -m unittest discover -s tests -v
+  - **被测版本** git 85d3c48+dirty files sha256:95449628f728
+  - 运行输出摘录
+
+        test_comparisons_and_latest_risk_status (test_delivery.DeliveryTests.test_comparisons_and_latest_risk_status) ... ok
+        test_competing_glossaries_and_invalid_input (test_delivery.DeliveryTests.test_competing_glossaries_and_invalid_input) ... ok
+        test_every_run_requires_matching_files_and_contents (test_delivery.DeliveryTests.test_every_run_requires_matching_files_and_contents) ... ok
+        test_evidence_failures_are_explicit (test_delivery.DeliveryTests.test_evidence_failures_are_explicit) ... ok
+        test_example_is_a_valid_new_feature_payload (test_delivery.DeliveryTests.test_example_is_a_valid_new_feature_payload) ... ok
+        test_explicit_glossary_update_keeps_other_languages (test_delivery.DeliveryTests.test_explicit_glossary_update_keeps_other_languages) ... ok
+        test_file_input_goal_history_and_renaming (test_delivery.DeliveryTests.test_file_input_goal_history_and_renaming) ... ok
+        test_file_lookup_staleness_deletions_and_merge (test_delivery.DeliveryTests.test_file_lookup_staleness_deletions_and_merg
+        [… 省略 2149 字符 …]
+        y.DeliveryTests.test_run_captures_and_redacts_before_truncation) ... ok
+        test_run_requires_file_digest_but_allows_an_intervening_commit (test_delivery.DeliveryTests.test_run_requires_file_digest_but_allows_an_intervening_commit) ... ok
+        test_same_id_cannot_change_the_past (test_delivery.DeliveryTests.test_same_id_cannot_change_the_past) ... ok
+        test_three_sessions_with_real_observations (test_delivery.DeliveryTests.test_three_sessions_with_real_observations) ... ok
+        test_timeout_preserves_partial_output_and_is_a_failed_run (test_delivery.DeliveryTests.test_timeout_preserves_partial_output_and_is_a_failed_run) ... ok
+        test_unlisted_changes_are_limited_to_the_requested_project (test_delivery.DeliveryTests.test_unlisted_changes_are_limited_to_the_requested_project) ... ok
+        test_unlisted_git_changes_are_response_only (test_delivery.DeliveryTests.test_unlisted_git_changes_are_response_only) ... ok
+
+        ----------------------------------------------------------------------
+        Ran 29 tests in 27.317s
+
+        OK
+
+
+**修法与取舍**
+
+文件集合按项目相对路径排序并规范化 CRLF。重命名提示列目标路径，more 表示额外路径数。普通 language --init 继续检测冲突，显式 --update 可以合并语言或替换术语。标准记录流程用 find、run、record 三次 CLI 调用，可选的 record --example 再增加一次。
+
 <a id="change-run-evidence-and-stale-history"></a>
 <!-- understanding-layer:change run-evidence-and-stale-history 9c4d802035a3598a2da25259c9ee88db9856e2ed54661fba281fadd986a99256 -->
 ### 2026-12-03 · 实测引用命令回执，回查显示过期文件和未决风险

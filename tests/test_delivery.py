@@ -62,6 +62,10 @@ class DeliveryTests(unittest.TestCase):
         return json.loads(self.execute(self.cli, "--root", self.project, "run", "--scenario", scenario,
                                        "--cmd", cmd, "--files", filename, *options, cwd=self.project.parent))
 
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                       cwd=cwd or self.project, capture_output=True, check=True)
+
     def test_install_safe_to_repeat(self):
         first = self.rules.read_bytes()
         self.assertTrue((self.skill / "references/summary.md").is_file())
@@ -491,6 +495,159 @@ class DeliveryTests(unittest.TestCase):
         updated = target.read_text(encoding="utf8")
         self.assertIn("legacy build 7", updated)
         self.assertTrue(updated.endswith(original.split("<!-- understanding-layer:history -->\n", 1)[1]))
+
+    def test_every_run_requires_matching_files_and_contents(self):
+        probe = self.project / "probe.py"
+        probe.write_bytes(b"print('ok')\n")
+        (self.project / "other.py").write_bytes(probe.read_bytes())
+        run = self.run_probe("check", probe.name)
+        evidence = {"status": run["status"], "scenario": "check", "run": run["run_id"]}
+        data = {**self.initial, "evidence": [evidence]}
+        for missing in ({}, {"files": []}, {"revision": run["revision"]}):
+            self.assertIn("需要同时提供 files", self.write({**data, **missing}, code=2))
+        for files in (["other.py"], [probe.name, "other.py"]):
+            self.assertIn("重新执行 run", self.write({**data, "files": files}, code=2))
+        data["files"] = [probe.name]
+        probe.write_bytes(b"print('changed')\n")
+        self.assertIn("重新执行 run", self.write(data, code=2))
+        current = self.run_probe("changed", probe.name)
+        different = {"status": "observed", "run": current["run_id"], "scenario": "changed"}
+        self.assertIn("重新执行 run", self.write({**data, "evidence": [different, evidence]}, code=2))
+        self.assertEqual(self.read(""), [])
+
+        probe.write_bytes(b"print('ok')\r\n")
+        self.assertNotIn("unlisted_changed_files", run)
+        saved = self.write(data)
+        self.assertEqual(saved["status"], "created")
+        self.assertNotIn("unlisted_changed_files", saved)
+        probe.unlink()
+        (self.project / ".understanding/.runs" / (run["run_id"] + ".json")).unlink()
+        self.assertEqual(self.write(data)["status"], "unchanged")
+
+    @unittest.skipUnless(shutil.which("git"), "Requires Git")
+    def test_run_requires_file_digest_but_allows_an_intervening_commit(self):
+        self.git("init", "-q")
+        args = [self.cli, "run", "--scenario", "check", "--cmd", "echo ok"]
+        no_files = json.loads(self.execute(*args))
+        data = {**self.initial, "files": ["AGENTS.md", "file.txt"],
+                "evidence": [{"status": "observed", "scenario": "check", "run": no_files["run_id"]}]}
+        self.assertIn("相同的 --files", self.write(data, code=2))
+        (self.project / "file.txt").write_text("new file")
+        run = json.loads(self.execute(*args, "--files", *reversed(data["files"])))
+        self.git("add", ".")
+        self.git("commit", "-qm", "Snapshot the checked files")
+        data["evidence"][0]["run"] = run["run_id"]
+        self.assertEqual(self.write(data)["status"], "created")
+
+    @unittest.skipUnless(shutil.which("git"), "Requires Git")
+    def test_unlisted_git_changes_are_response_only(self):
+        self.git("init", "-q")
+        self.git("config", "status.renames", "true")
+        old, renamed = "old name", "新 name"
+        (self.project / old).write_text("renamed")
+        (self.project / "tracked").touch()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Baseline")
+        self.git("mv", old, renamed)
+        (self.project / "tracked").write_text("changed")
+        (self.project / ".understanding").mkdir()
+        (self.project / ".understanding/scratch").touch()
+        (self.project / "src").mkdir()
+        (self.project / "src/untracked").touch()
+        (self.project / "check.py").write_text("print('ok')")
+        run = self.run_probe("check", "./check.py")
+        expected = sorted([renamed, "tracked", "src/untracked"])
+        data = {**self.initial, "files": ["check.py"], "evidence": [
+            {"scenario": "check", "status": "observed", "run": run["run_id"]}]}
+        saved = self.write(data)
+        for response in (run, saved, self.write(data)):
+            self.assertEqual(response["unlisted_changed_files"], expected)
+            self.assertNotIn("more", response)
+        doc = (self.project / saved["path"]).read_text(encoding="utf-8")
+        for hint in ["unlisted_changed_files", *expected]:
+            self.assertNotIn(hint, doc)
+        self.assertEqual(list(self.read("")[0]["files"]), ["check.py"])
+
+    @unittest.skipUnless(shutil.which("git"), "Requires Git")
+    def test_unlisted_changes_are_limited_to_the_requested_project(self):
+        self.git("init", "-q", cwd=self.project.parent)
+        (self.project.parent / "sibling").touch()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Baseline")
+        names = [f"file-{i:02d}" for i in range(23)]
+        for name in reversed(names):
+            (self.project / name).touch()
+        data = {**self.initial, "files": [names[-1]]}
+        saved = self.write(data)
+        self.assertEqual(saved["unlisted_changed_files"], names[:20])
+        self.assertEqual(saved["more"], 2)
+        # With no other paths, both optional fields disappear, even on an idempotent retry.
+        for name in names[:-1]:
+            (self.project / name).unlink()
+        retry = self.write(data)
+        self.assertNotIn("unlisted_changed_files", retry)
+        self.assertNotIn("more", retry)
+
+    def test_first_record_creates_a_builtin_glossary(self):
+        for requested, expected, heading in ((None, "zh", "验收目标"), ("zh", "zh", "验收目标"),
+                                             ("en", "en", "Acceptance criteria")):
+            with self.subTest(language=requested):
+                root = self.project.parent / str(requested)
+                root.mkdir()
+                data = self.initial.copy()
+                if requested:
+                    data["language"] = requested
+                saved = json.loads(self.execute(self.cli, "--root", root, "record", payload=data))
+                config = json.loads(self.execute(self.cli, "--root", root, "language"))
+                self.assertEqual(config["default"], expected)
+                self.assertEqual(config["languages"][expected]["goal"], heading)
+                self.assertIn("## " + heading, (root / saved["path"]).read_text(encoding="utf-8"))
+                other = "en" if expected == "zh" else "zh"
+                self.execute(self.cli, "--root", root, "record", payload={**data, "language": other,
+                             "feature_id": "second-feature"}, code=3)
+
+    def test_first_glossary_is_created_only_for_a_valid_record(self):
+        self.assertIn("language --init", self.write({**self.initial, "language": "es"}, code=2))
+        missing_goal = self.initial.copy()
+        del missing_goal["goal"]
+        self.write(missing_goal, code=2)
+        self.assertEqual(self.execute(self.cli, "language"), "null")
+        glossary = ".understanding/language.json"
+        run = json.loads(self.execute(self.cli, "run", "--scenario", "glossary", "--cmd", "echo ok",
+                                      "--files", glossary))
+        data = {**self.initial, "files": [glossary]}
+        self.assertIn("language --init", self.write({**data, "evidence": [
+            {"scenario": "glossary", "status": "observed", "run": run["run_id"]}]}, code=2))
+        self.assertEqual(self.execute(self.cli, "language"), "null")
+        self.write(data)
+        self.assertEqual(self.read("")[0]["stale"], [])
+
+    def test_explicit_glossary_update_keeps_other_languages(self):
+        self.write(self.initial)
+        original = json.loads(self.execute(self.cli, "language"))
+        english = json.loads((self.skill / "assets/language.json").read_text(encoding="utf-8"))
+        self.execute(self.cli, "language", "--init", "-", payload=english, code=3)
+        def update():
+            return json.loads(self.execute(self.cli, "language", "--init", "-", "--update", payload=english))
+        self.assertEqual(update()["languages"]["zh"], original["languages"]["zh"])
+        english["languages"]["en"]["goal"] = "Acceptance goal"
+        self.assertEqual(update()["default"], "en")
+        saved = self.write({**self.initial, "feature_id": "english"})
+        self.assertIn("## Acceptance goal", (self.project / saved["path"]).read_text(encoding="utf-8"))
+
+    def test_example_is_a_valid_new_feature_payload(self):
+        data = json.loads(self.execute(self.cli, "record", "--example"))
+        self.assertFalse((self.project / ".understanding").exists())
+        evidence, = data["evidence"]
+        self.assertEqual(evidence["run"], "000000000000")
+        self.assertEqual((len(data["behavior"]), len(data["assumptions"])), (1, 1))
+        self.assertIn("000000000000.json", self.write(data, code=2))
+        path = self.project / data["files"][0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("print('ok')")
+        run = self.run_probe(evidence["scenario"], data["files"][0])
+        evidence["run"] = run["run_id"]
+        self.assertEqual(self.write(data)["status"], "created")
 
 
 if __name__ == "__main__":
