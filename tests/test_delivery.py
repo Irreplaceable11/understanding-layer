@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,8 +57,14 @@ class DeliveryTests(unittest.TestCase):
     def read(self, query):
         return json.loads(self.execute(self.cli, "find", query))
 
+    def run_probe(self, scenario, filename, *options):
+        cmd = f'"{sys.executable}" -X utf8 "{filename}"'
+        return json.loads(self.execute(self.cli, "--root", self.project, "run", "--scenario", scenario,
+                                       "--cmd", cmd, "--files", filename, *options, cwd=self.project.parent))
+
     def test_install_safe_to_repeat(self):
         first = self.rules.read_bytes()
+        self.assertTrue((self.skill / "references/summary.md").is_file())
         self.install()
         self.assertEqual(first, self.rules.read_bytes())
         self.assertTrue(first.startswith(self.previous_rules))
@@ -75,6 +82,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(install.main(), 0)
             self.assertEqual(install.main(), 0)
         cli = personal / ".agents/skills/understanding-layer/scripts/feature_record.py"
+        self.assertTrue((cli.parents[1] / "references/summary.md").is_file())
         self.execute(cli, "--root", self.project, "record", payload=self.initial)
         other = self.project.parent / "other-repo"
         other.mkdir()
@@ -118,16 +126,17 @@ class DeliveryTests(unittest.TestCase):
             module.write_text("def export(pages):\n    " + body
                               + "\nprint(export([[(1, True), (2, False)], [(3, True)]]))\n",
                               encoding="utf-8")
-            observed = self.execute(module)
+            run = self.run_probe(scenario, module.name)
+            observed = run["output"].strip()
             self.assertEqual(observed, expected)
+            self.assertEqual(run["status"], "observed")
             data = payloads[idx]
             if idx:
                 data["expected_version"] = self.read("下载订单")[0]["version"]
-            revision = hashlib.sha256(module.read_bytes()).hexdigest()
-            versions.append(revision)
+            versions.append(run["revision"])
+            data["files"] = [module.name]
             data["evidence"] = [{"status": "observed", "scenario": scenario,
-                                 "result": f"导出编号 {observed}", "method": "python probe_export.py",
-                                 "revision": "probe_export.py sha256 " + revision, "output": observed}]
+                                 "result": f"导出编号 {observed}", "run": run["run_id"]}]
             receipt = self.write(data)
             self.assertEqual(receipt["status"], "created" if idx == 0 else "updated")
             self.assertIn("#change-" + data["change_id"], receipt["detail"])
@@ -172,13 +181,18 @@ class DeliveryTests(unittest.TestCase):
     def test_evidence_failures_are_explicit(self):
         evidence = {"status": "observed", "scenario": "跨页", "result": "结果符合预期"}
         self.write({**self.initial, "evidence": [evidence]}, code=2)
-        missing = {**evidence, "revision": "build-27", "method": "导出测试", "ref": "missing.txt"}
+        missing = {**evidence, "status": "reported", "ref": "missing.txt"}
         self.write({**self.initial, "evidence": [missing]}, code=2)
         self.assertEqual(self.read(""), [])
-        (self.project / "report.txt").write_text("FAIL expected 3, got 2")
-        failed = {**missing, "ref": "report.txt", "status": "failed", "result": "缺少第二页订单。"}
+        probe = self.project / "failed.py"
+        probe.write_text("import sys\nprint('FAIL expected 3, got 2', file=sys.stderr)\nsys.exit(7)")
+        run = self.run_probe("跨页", probe.name)
+        self.assertEqual((run["status"], run["exit_code"]), ("failed", 7))
+        failed = {**evidence, "run": run["run_id"], "status": "failed", "result": "缺少第二页订单。"}
         receipt = self.write({**self.initial, "evidence": [failed]})
-        self.assertIn("验证失败", (self.project / receipt["path"]).read_text(encoding="utf-8"))
+        doc = (self.project / receipt["path"]).read_text(encoding="utf-8")
+        self.assertIn("验证失败", doc)
+        self.assertIn("FAIL expected 3, got 2", doc)
 
     def test_rejects_path_escape_and_invalid_input(self):
         for key in ("../other", "C:/out", "con", "a/b"):
@@ -211,8 +225,9 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.execute(self.cli, "language"), "null")
         self.assertFalse((self.project / ".understanding").exists())
         self.assertEqual(json.loads(self.execute(self.cli, "language", "--init", "-", payload=config)), config)
-        evidence = {"status": "observed", "scenario": "Export", "result": "Deux commandes.",
-                    "method": "test_export", "revision": "build-1", "output": "件数=2\n\nOK"}
+        (self.project / "export.py").write_text("print('件数=2\\n\\nOK')", encoding="utf-8")
+        run = self.run_probe("Export", "export.py")
+        evidence = {"status": "observed", "scenario": "Export", "result": "Deux commandes.", "run": run["run_id"]}
         data = {**self.initial, "language": "fr-CA", "name": "Commandes", "goal": "Exporter les commandes.",
                 "current": "Deux commandes.", "summary": "Ajout de l’export", "reason": "Demande du client.",
                 "aliases": [], "evidence": [evidence]}
@@ -314,6 +329,165 @@ class DeliveryTests(unittest.TestCase):
         winner = json.loads(next(result.stdout for result in results if result.returncode == 0))
         self.assertEqual(json.loads(self.execute(self.cli, "language", "--init", "-", payload=winner)), winner)
         self.assertEqual(json.loads(self.execute(self.cli, "language")), winner)
+
+    def test_run_captures_and_redacts_before_truncation(self):
+        probe = self.project / "output.py"
+        probe.write_text("import sys\nprint('token=abc api-key: \"two words\"')\n"
+                         "print('x' * 2300)\nprint('PASSWORD=value', file=sys.stderr)\n")
+        run = self.run_probe("logging", probe.name)
+        self.assertEqual((run["status"], run["exit_code"]), ("observed", 0))
+        runs = self.project / ".understanding/.runs"
+        self.assertEqual((runs / ".gitignore").read_text().strip(), "*")
+        receipt = json.loads((runs / (run["run_id"] + ".json")).read_text(encoding="utf8"))
+        checksum = receipt.pop("digest")
+        self.assertEqual(hashlib.sha256(json.dumps(receipt, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+                         checksum)
+        self.assertEqual(checksum[:12], run["run_id"])
+        self.assertGreaterEqual(receipt["duration_ms"], 0)
+        self.assertTrue(receipt["started_at"])
+        self.assertEqual(receipt["output"], run["output"])
+        for value in ("abc", "two words", "PASSWORD=value"):
+            self.assertNotIn(value, run["output"])
+        self.assertIn("token=[REDACTED]", run["output"])
+        self.assertIn("PASSWORD=[REDACTED]", run["output"])
+        size = len("token=[REDACTED] api-key: [REDACTED]\n" + "x" * 2300 + "\nPASSWORD=[REDACTED]\n")
+        head, tail = run["output"].split(f"\n[… 省略 {size - 2000} 字符 …]\n")
+        self.assertEqual((len(head), len(tail)), (1000, 1000))
+
+    def test_timeout_preserves_partial_output_and_is_a_failed_run(self):
+        (self.project / "slow.py").write_text("import time\nprint('started', flush=True)\ntime.sleep(30)\n")
+        run = self.run_probe("timeout", "slow.py", "--timeout", "1.0")
+        self.assertEqual((run["status"], run["exit_code"]), ("failed", 124))
+        self.assertIn("超时", run["output"])
+        self.assertIn("started", run["output"])
+        self.assertEqual(self.write({**self.initial, "evidence": [
+            {"scenario": "timeout", "status": "failed", "run": run["run_id"]}]})["status"], "created")
+
+    def test_record_requires_matching_untampered_run(self):
+        (self.project / "check.py").write_text("print('OK')")
+        run = self.run_probe("check", "check.py")
+        evidence = {"scenario": "check", "status": "observed", "run": run["run_id"]}
+        for fields in ({"method": "made up"}, {"output": "made up"}, {"revision": "manual"}, {"ref": "AGENTS.md"},
+                       {"status": "failed"}, {"scenario": "other"}, {"run": "000000000000"}):
+            with self.subTest(fields=fields):
+                self.write({**self.initial, "evidence": [{**evidence, **fields}]}, code=2)
+        self.write({**self.initial, "evidence": [{"status": "observed", "scenario": "check", "result": "OK",
+                                                  "method": "manual", "revision": "v1", "output": "OK"}]}, code=2)
+        self.write({**self.initial, "evidence": [{"status": "reported", "scenario": "manual", "result": "OK"}]}, code=2)
+        path = self.project / ".understanding/.runs" / (run["run_id"] + ".json")
+        original = json.loads(path.read_text(encoding="utf8"))
+        self.assertEqual(self.read(""), [])
+        self.write({**self.initial, "evidence": [evidence]})
+        for fields in ({"digest": "0" * 64}, {"output": "replaced"}):
+            path.write_text(json.dumps({**original, **fields}), encoding="utf8")
+            self.assertIn("digest", self.write({**self.initial, "evidence": [evidence]}, code=2))
+        self.assertEqual(len(self.read("")), 1)
+
+    def test_comparisons_and_latest_risk_status(self):
+        (self.project / "probe.py").write_text("print('queue=1')")
+        run = self.run_probe("gateway", "probe.py")
+        row = {"scenario": "超时", "before": "A|B", "after": "排队\n等待", "evidence": "gateway"}
+        risk = {"text": "先扣库存", "risk": "超卖"}
+        evidence = [{"status": "observed", "scenario": "gateway", "run": run["run_id"]},
+                    {"status": "reported", "scenario": "manual", "ref": "AGENTS.md"},
+                    {"status": "reported", "scenario": "CI", "output": "2 passed"}]
+        data = {**self.initial, "files": ["probe.py"], "evidence": evidence, "assumptions": [risk],
+                "behavior": [row, {**row, "evidence": "manual"}, {"scenario": "退款", "before": "A", "after": "B"}]}
+        self.write({**data, "behavior": [{**row, "evidence": "unrelated"}]}, code=2)
+        self.write({**data, "assumptions": [{**risk, "status": "unknown"}]}, code=2)
+        receipt = self.write(data)
+        path = self.project / receipt["path"]
+        doc = path.read_text(encoding="utf8")
+        for expected in ("**行为变化**", "| 场景 | 之前 | 现在 | 证据状态 |",
+                         r"| 超时 | A\|B | 排队<br>等待 | 已实测 |", "| 转述 · 脚本未执行 |", "| 未关联 |",
+                         "**假设与风险**", "## 未决风险", "**[未决]** 先扣库存", run["revision"], "queue=1"):
+            self.assertIn(expected, doc)
+        self.assertEqual(self.write(data)["status"], "unchanged")
+        later = {**self.initial, "expected_version": receipt["version"], "change_id": "needs-fix",
+                 "assumptions": [{**risk, "risk": "库存出现负数", "status": "needs_fix"}]}
+        receipt = self.write(later)
+        snapshot = path.read_text(encoding="utf8").split("## 变更历史")[0]
+        self.assertIn("**[需修复]** 先扣库存 — 库存出现负数", snapshot)
+        self.assertNotIn("超卖", snapshot)
+        self.write({**later, "expected_version": receipt["version"], "change_id": "accept-risk",
+                    "assumptions": [{**risk, "status": "accepted"}]})
+        doc = path.read_text(encoding="utf8")
+        self.assertNotIn("## 未决风险", doc)
+        self.assertIn("**[已接受]**", doc)
+        self.assertIn("**[未决]**", doc)
+
+    def test_file_lookup_staleness_deletions_and_merge(self):
+        file = self.project / "order.py"
+        file.write_bytes(b"A\r\nB\n")
+        data = {**self.initial, "files": ["order.py", "removed.py"]}
+        receipt = self.write(data)
+        def lookup(*args):
+            return json.loads(self.execute(self.cli, "find", *args))
+        hit, = lookup("下载订单", "--file", "./order.py")
+        self.assertEqual(hit["files"], {"order.py": hashlib.sha256(b"A\nB\n").hexdigest(), "removed.py": "deleted"})
+        self.assertEqual(lookup("--file", "other.py"), [])
+        self.assertEqual(lookup("no such feature", "--file", "order.py"), [])
+        file.write_bytes(b"A\nB\r\n")
+        self.assertEqual(lookup("--file", "order.py")[0]["stale"], [])
+        file.write_bytes(b"B\n")
+        self.assertEqual(self.read("")[0]["stale"], ["order.py"])
+        file.unlink()
+        self.assertEqual(self.read("")[0]["stale"], ["order.py"])
+        self.assertEqual(self.write(data)["status"], "unchanged")
+        later = {**self.initial, "change_id": "delete-order", "files": ["order.py"],
+                 "expected_version": receipt["version"]}
+        self.write(later)
+        self.assertEqual(lookup("--file", "removed.py")[0]["stale"], [])
+        (self.project / "removed.py").touch()
+        self.assertEqual(self.read("")[0]["stale"], ["removed.py"])
+
+    def test_revisions_and_file_path_validation(self):
+        args = [self.cli, "run", "--scenario", "cwd", "--cmd", "echo ok"]
+        self.assertIn("--files", self.execute(*args, code=2))
+        for path in ("/tmp/out", "C:/out", "../out", "a/../b", "a\\b"):
+            with self.subTest(path=path):
+                self.write({**self.initial, "files": [path]}, code=2)
+                self.execute(*args, "--files", path, code=2)
+        if not shutil.which("git"):
+            self.skipTest("The Git revision checks require Git")
+        def git(*options):
+            return subprocess.check_output(["git", *options], cwd=self.project, stderr=subprocess.PIPE).decode("ascii")
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "test")
+        head = git("rev-parse", "HEAD").strip()[:7]
+        # An ignored receipt must not make the next workspace revision dirty.
+        self.assertEqual(json.loads(self.execute(*args))["revision"], "git " + head)
+        self.assertEqual(json.loads(self.execute(*args))["revision"], "git " + head)
+        file = self.project / "test.txt"
+        file.write_bytes(b"A\r\n")
+        def revision(*paths):
+            return json.loads(self.execute(*args, "--files", *paths))["revision"]
+        first = revision("test.txt", "other")
+        self.assertRegex(first, rf"^git {head}\+dirty files sha256:[0-9a-f]{{12}}$")
+        file.write_bytes(b"A\n")
+        self.assertEqual(revision("other", "test.txt"), first)
+        self.assertNotEqual(revision("test.txt", "different"), first)
+        file.write_bytes(b"B\n")
+        self.assertNotEqual(revision("test.txt", "other"), first)
+
+    def test_repository_history_fixture_accepts_an_append(self):
+        fixture = REPO / "tests/fixtures/feature-history.md"
+        target = self.project / ".understanding/features/feature-history.md"
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(fixture, target)
+        original = fixture.read_text(encoding="utf8")
+        hit, = self.read("交付摘要")
+        self.assertEqual(hit["stale"], [])
+        self.assertNotIn("files", hit)
+        data = {**self.initial, "feature_id": "feature-history", "expected_version": hit["version"],
+                "revision": "legacy build 7"}
+        for key in ("name", "goal"):
+            del data[key]
+        self.assertEqual(self.write(data)["status"], "updated")
+        updated = target.read_text(encoding="utf8")
+        self.assertIn("legacy build 7", updated)
+        self.assertTrue(updated.endswith(original.split("<!-- understanding-layer:history -->\n", 1)[1]))
 
 
 if __name__ == "__main__":
